@@ -17,7 +17,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
-import { formatDate, rupiah } from '@/lib/format';
+import { exactRupiah, formatDate } from '@/lib/format';
 import admin from '@/routes/admin';
 import type {
     Paginated,
@@ -45,6 +45,7 @@ const tabs = [
     { label: 'Keluar', value: 'debit' },
 ];
 const types: Record<WalletTransactionType, string> = {
+    legacy_import_credit: 'Impor Saldo Lama',
     topup_credit: 'Top-up',
     order_payment: 'Pembayaran Pesanan',
     order_refund: 'Pengembalian Pesanan',
@@ -259,6 +260,18 @@ export default function WalletTransactionsIndex({
                                             </td>
                                             <td className="px-4 py-3.5 font-medium">
                                                 {types[transaction.type]}
+                                                {transaction.creator_name && (
+                                                    <p className="text-muted-foreground text-xs">
+                                                        {
+                                                            transaction.creator_name
+                                                        }
+                                                    </p>
+                                                )}
+                                                {transaction.note && (
+                                                    <p className="text-muted-foreground max-w-xs text-xs break-words">
+                                                        {transaction.note}
+                                                    </p>
+                                                )}
                                             </td>
                                             <td className="px-4 py-3.5 text-xs">
                                                 {transaction.order_code ??
@@ -282,14 +295,16 @@ export default function WalletTransactionsIndex({
                                                 </Badge>
                                             </td>
                                             <td className="px-4 py-3.5 font-bold">
-                                                {rupiah(transaction.amount)}
+                                                {exactRupiah(
+                                                    transaction.amount,
+                                                )}
                                             </td>
                                             <td className="px-4 py-3.5 text-xs">
-                                                {rupiah(
+                                                {exactRupiah(
                                                     transaction.balance_before,
                                                 )}{' '}
                                                 /{' '}
-                                                {rupiah(
+                                                {exactRupiah(
                                                     transaction.balance_after,
                                                 )}
                                             </td>

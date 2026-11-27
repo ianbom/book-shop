@@ -63,6 +63,7 @@ rejected
 
 Enum wallet_transaction_type {
 topup_credit
+legacy_import_credit
 order_payment
 order_refund
 admin_adjustment_credit
@@ -568,6 +569,8 @@ topup_id bigint
 order_id bigint
 
 created_by bigint
+
+legacy_import_key varchar(64) [unique]
 
 type wallet_transaction_type [not null]
 

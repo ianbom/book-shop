@@ -54,6 +54,13 @@ type Group = {
     historical_dp: string;
     historical_paid: string;
     outstanding_books: string;
+    legacy_balance: string;
+    legacy_balance_status:
+        | 'none'
+        | 'pending'
+        | 'credited'
+        | 'skipped'
+        | 'conflict';
     weight: number;
 };
 type Draft = {
@@ -582,6 +589,26 @@ export default function OrderImport({
                                                 />
                                             </button>
                                         </div>
+                                        <p
+                                            className="text-muted-foreground text-sm"
+                                            role="status"
+                                        >
+                                            Saldo Lama:{' '}
+                                            {rupiah(group.legacy_balance)} —{' '}
+                                            {
+                                                {
+                                                    none: 'Tidak ada kredit saldo.',
+                                                    pending:
+                                                        'Dikreditkan sekali saat kelompok valid disimpan.',
+                                                    credited:
+                                                        'Sudah dikreditkan melalui pesanan ini.',
+                                                    skipped:
+                                                        'Dilewati: nominal yang sama sudah dikreditkan.',
+                                                    conflict:
+                                                        'Nominal bertentangan; penyimpanan diblokir.',
+                                                }[group.legacy_balance_status]
+                                            }
+                                        </p>
                                         {draft.results
                                             .filter(
                                                 (result) =>
@@ -1102,6 +1129,7 @@ function RowEditor({
                 'historical_dp',
                 'historical_paid',
                 'line_total',
+                'legacy_balance',
             ],
         },
     ];

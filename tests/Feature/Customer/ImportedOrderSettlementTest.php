@@ -4,20 +4,165 @@ use App\Models\Order;
 use App\Models\Shipment;
 use App\Models\StoreSetting;
 use App\Models\User;
-use App\Services\Admin\OrderPaymentReviewService;
+use App\Models\WalletTransaction;
 use App\Services\Customer\Dashboard\OrderCancellationService;
 use App\Services\Customer\OrderSettlementService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Factory;
-use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
-use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 use Tests\TestCase;
 
 uses(TestCase::class, RefreshDatabase::class);
+
+it('pays remaining books and shipping once while preserving processing and readiness', function () {
+    [$order, $user, $address] = settlementOrder();
+    $order->update(['status' => 'processing', 'import_metadata' => ['original_status' => 'processing']]);
+    $order->shippingAddress()->delete();
+    $wallet = $user->wallet()->create(['balance' => '100000.00']);
+    $service = app(OrderSettlementService::class);
+    $service->selectShipping($order, $user, settlementShipping($address));
+    expect($wallet->fresh()->balance)->toBe('100000.00');
+    $service->pay($order, $user, '85000.00');
+    $service->pay($order, $user, '85000.00');
+    expect($wallet->fresh()->balance)->toBe('15000.00')
+        ->and($order->fresh()->wallet_amount)->toBe('85000.00')
+        ->and($order->fresh()->payment_status->value)->toBe('paid')
+        ->and($order->fresh()->status->value)->toBe('processing')
+        ->and($service->summary($order->fresh())['outstanding'])->toBe('0.00')
+        ->and($order->items()->whereNotNull('preorder_ready_at')->exists())->toBeFalse();
+    $service->assertFulfillable($order->fresh());
+    expect(fn () => $service->selectShipping($order, $user, settlementShipping($address)))->toThrow(ValidationException::class);
+    $this->assertDatabaseHas('wallet_transactions', ['type' => 'order_payment', 'direction' => 'debit', 'amount' => '85000.00', 'balance_before' => '100000.00', 'balance_after' => '15000.00']);
+    $this->assertDatabaseCount('wallet_transactions', 1);
+    $this->assertDatabaseCount('book_stock_movements', 0);
+    $this->assertDatabaseCount('order_payment_submissions', 0);
+});
+
+it('blocks insufficient balance and partial payment without side effects', function () {
+    [$order, $user, $address] = settlementOrder();
+    $wallet = $user->wallet()->create(['balance' => '84999.99']);
+    $service = app(OrderSettlementService::class);
+    $service->selectShipping($order, $user, settlementShipping($address));
+    expect(fn () => $service->pay($order, $user, '84000.00'))->toThrow(ValidationException::class);
+    expect(fn () => $service->pay($order, $user, '85000.00'))->toThrow(ValidationException::class);
+    expect($wallet->fresh()->balance)->toBe('84999.99')->and($order->fresh()->payment_status->value)->toBe('unpaid');
+    $this->assertDatabaseCount('wallet_transactions', 0);
+});
+
+it('does not debit again when another payment completes during rate verification', function () {
+    [$order, $user, $address] = settlementOrder();
+    $wallet = $user->wallet()->create(['balance' => '100000.00']);
+    $service = app(OrderSettlementService::class);
+    $service->selectShipping($order, $user, settlementShipping($address));
+    Http::swap(new Factory);
+    $paid = false;
+    Http::fake(function () use ($order, $user, $service, &$paid) {
+        if (! $paid) {
+            $paid = true;
+            $service->pay($order, $user, '85000.00');
+        }
+
+        return Http::response(['success' => true, 'pricing' => [['courier_code' => 'jne', 'courier_service_code' => 'REG', 'price' => 20000]]]);
+    });
+    $service->pay($order, $user, '85000.00');
+    expect($wallet->fresh()->balance)->toBe('15000.00');
+    $this->assertDatabaseCount('wallet_transactions', 1);
+});
+
+it('preserves decimal cents and rolls back the debit when ledger storage fails', function () {
+    [$order, $user, $address] = settlementOrder();
+    $order->items()->firstOrFail()->update(['subtotal' => '110000.01']);
+    $wallet = $user->wallet()->create(['balance' => '85000.02']);
+    $service = app(OrderSettlementService::class);
+    $service->selectShipping($order, $user, settlementShipping($address));
+    WalletTransaction::creating(fn () => throw new RuntimeException('test ledger rollback'));
+    try {
+        expect(fn () => $service->pay($order, $user, '85000.01'))->toThrow(RuntimeException::class);
+    } finally {
+        WalletTransaction::flushEventListeners();
+    }
+    expect($wallet->fresh()->balance)->toBe('85000.02')->and($order->fresh()->payment_status->value)->toBe('unpaid');
+    $this->assertDatabaseCount('wallet_transactions', 0);
+    $service->pay($order, $user, '85000.01');
+    expect($wallet->fresh()->balance)->toBe('0.01');
+});
+
+it('rejects payment before shipping and reselection of a processed shipment', function () {
+    [$order, $user, $address] = settlementOrder();
+    $user->wallet()->create(['balance' => '100000.00']);
+    $service = app(OrderSettlementService::class);
+    expect(fn () => $service->pay($order, $user, '65000.00'))->toThrow(ValidationException::class);
+    $service->selectShipping($order, $user, settlementShipping($address));
+    $order->shipments()->sole()->update(['biteship_order_id' => 'already-booked']);
+    expect(fn () => $service->selectShipping($order, $user, settlementShipping($address)))->toThrow(ValidationException::class);
+    expect(fn () => $service->pay($order, $user, '85000.00'))->toThrow(ValidationException::class);
+    $this->assertDatabaseCount('wallet_transactions', 0);
+});
+
+it('revalidates rates and allows unpaid shipping reselection', function () {
+    [$order, $user, $address] = settlementOrder();
+    $user->wallet()->create(['balance' => '100000.00']);
+    $service = app(OrderSettlementService::class);
+    $service->selectShipping($order, $user, settlementShipping($address));
+    $shipmentId = $order->shipments()->sole()->id;
+    Http::swap(new Factory);
+    Http::preventStrayRequests();
+    Http::fake(['api.biteship.com/v1/rates/couriers' => Http::response(['success' => true, 'pricing' => [['courier_code' => 'jne', 'courier_service_code' => 'REG', 'price' => 25000]]])]);
+    expect(fn () => $service->pay($order, $user, '85000.00'))->toThrow(ValidationException::class);
+    $this->assertDatabaseCount('wallet_transactions', 0);
+    $service->selectShipping($order, $user, [...settlementShipping($address), 'shipping_cost' => '25000.00']);
+    expect($order->shipments()->sole()->id)->toBe($shipmentId);
+    $service->pay($order, $user, '90000.00');
+    expect($user->wallet->balance)->toBe('10000.00');
+});
+
+it('automatically settles a zero balance on shipping save without a wallet debit', function () {
+    [$order, $user, $address] = settlementOrder();
+    foreach ($order->items as $item) {
+        $item->update(['historical_paid' => $item->subtotal]);
+    }
+    Http::swap(new Factory);
+    Http::preventStrayRequests();
+    Http::fake(['api.biteship.com/v1/rates/couriers' => Http::response(['success' => true, 'pricing' => [['courier_code' => 'jne', 'courier_service_code' => 'REG', 'price' => 0]]])]);
+    $service = app(OrderSettlementService::class);
+    $service->selectShipping($order, $user, [...settlementShipping($address), 'shipping_cost' => '0.00']);
+    expect($order->fresh()->payment_status->value)->toBe('paid')->and($order->fresh()->wallet_amount)->toBe('0.00');
+    $service->assertFulfillable($order->fresh());
+    $this->assertDatabaseCount('wallet_transactions', 0);
+});
+
+it('rechecks the payment snapshot under lock after the provider request', function () {
+    [$order, $user, $address] = settlementOrder();
+    $wallet = $user->wallet()->create(['balance' => '100000.00']);
+    $service = app(OrderSettlementService::class);
+    $service->selectShipping($order, $user, settlementShipping($address));
+    Http::swap(new Factory);
+    Http::fake(function () use ($order) {
+        $order->items()->firstOrFail()->update(['weight' => 900]);
+
+        return Http::response(['success' => true, 'pricing' => [['courier_code' => 'jne', 'courier_service_code' => 'REG', 'price' => 20000]]]);
+    });
+    expect(fn () => $service->pay($order, $user, '85000.00'))->toThrow(ValidationException::class);
+    expect($wallet->fresh()->balance)->toBe('100000.00');
+    $this->assertDatabaseCount('wallet_transactions', 0);
+});
+
+it('authorizes payment endpoints and exposes wallet balance without transfer controls', function () {
+    [$order, $user, $address] = settlementOrder();
+    $user->wallet()->create(['balance' => '100000.00']);
+    $base = '/customer/dashboard/orders/'.$order->id.'/settlement';
+    $this->actingAs(User::factory()->create(['role' => 'customer']))->post($base.'/payment', ['amount' => '85000.00'])->assertNotFound();
+    $this->actingAs($user)->post($base.'/shipping', settlementShipping($address))->assertRedirect();
+    $this->withoutVite()->get('/customer/dashboard/orders/'.$order->id)->assertOk()->assertInertia(fn ($page) => $page
+        ->where('settlement_balance', '100000.00')->where('order.settlement.summary.wallet_paid', '0.00')
+        ->missing('settlement_banks')->missing('order.settlement.submissions'));
+    $this->post($base.'/payment', ['amount' => '85000.00'])->assertRedirect()->assertSessionHasNoErrors();
+    $this->post($base.'/payment', ['amount' => '85000.00'])->assertRedirect()->assertSessionHasNoErrors();
+    $this->assertDatabaseCount('wallet_transactions', 1);
+});
 
 function settlementOrder(): array
 {
@@ -43,21 +188,6 @@ function settlementShipping($address): array
     return ['address_id' => $address->id, 'courier_company' => 'jne', 'courier_type' => 'REG', 'shipping_cost' => '20000.00'];
 }
 
-it('settles processing from no address snapshot using remaining books plus shipping', function () {
-    [$order, $user, $address] = settlementOrder();
-    $order->update(['status' => 'processing', 'import_metadata' => ['original_status' => 'processing']]);
-    $order->shippingAddress()->delete();
-    $service = app(OrderSettlementService::class);
-    $service->selectShipping($order->fresh(), $user, settlementShipping($address));
-    expect($order->fresh()->shippingAddress->source_address_id)->toBe($address->id)
-        ->and($service->summary($order->fresh())['outstanding'])->toBe('85000.00');
-    expect(fn () => $service->selectShipping($order->fresh(), $user, settlementShipping($address)))->toThrow(ValidationException::class);
-    $submission = $service->submit($order->fresh(), $user, ['submission_key' => (string) Str::uuid(), 'amount' => '85000.00', 'bank_account_index' => 0], UploadedFile::fake()->image('proof.png'));
-    app(OrderPaymentReviewService::class)->review($submission, User::factory()->create(['role' => 'admin']), ['status' => 'approved']);
-    expect($order->fresh()->payment_status->value)->toBe('paid')
-        ->and($service->summary($order->fresh())['outstanding'])->toBe('0.00');
-});
-
 it('rejects direct customer mutations of fully paid import archives', function (string $status) {
     [$order, $user, $address] = settlementOrder();
     $order->update(['status' => $status === 'delivered' ? 'shipping' : 'completed', 'payment_status' => 'paid', 'import_metadata' => ['original_status' => $status]]);
@@ -70,7 +200,7 @@ it('rejects direct customer mutations of fully paid import archives', function (
     expect(fn () => $service->rates($order, $address))->toThrow(ValidationException::class);
     $this->withoutVite()->actingAs($user)->get('/customer/dashboard/orders/'.$order->id)->assertOk();
     $this->post('/customer/dashboard/orders/'.$order->id.'/settlement/shipping', settlementShipping($address))->assertSessionHasErrors('settlement');
-    expect(fn () => $service->submit($order, $user, ['submission_key' => (string) Str::uuid(), 'amount' => '1.00', 'bank_account_index' => 0], UploadedFile::fake()->image('proof.png')))->toThrow(ValidationException::class);
+    expect(fn () => $service->pay($order, $user, '1.00'))->toThrow(ValidationException::class);
     expect(fn () => app(OrderCancellationService::class)->cancel($order, $user))->toThrow(ValidationException::class);
     expect($order->fresh()->getAttributes())->toBe($saved)
         ->and($order->shippingAddress()->firstOrFail()->getAttributes())->toBe($snapshot)
@@ -83,62 +213,11 @@ it('rejects direct customer mutations of fully paid import archives', function (
 it('derives LAWAS totals and snapshot rates without cart or master data', function () {
     [$order, , $address] = settlementOrder();
     $service = app(OrderSettlementService::class);
-    expect($service->summary($order))->toMatchArray(['subtotal' => '155000.00', 'historical_dp' => '70000.00', 'historical_paid' => '90000.00', 'approved_paid' => '0.00', 'outstanding_books' => '65000.00', 'outstanding' => '65000.00', 'weight' => 1100, 'shipping_selected' => false]);
+    expect($service->summary($order))->toMatchArray(['subtotal' => '155000.00', 'historical_dp' => '70000.00', 'historical_paid' => '90000.00', 'wallet_paid' => '0.00', 'outstanding_books' => '65000.00', 'outstanding' => '65000.00', 'weight' => 1100, 'shipping_selected' => false]);
     expect($service->rates($order, $address)[0]['price'])->toBe('20000.00');
     Http::assertSent(fn ($request) => count($request['items']) === 2 && $request['items'][0]['name'] === 'Buku Pertama' && $request['items'][0]['quantity'] === 2 && $request['items'][0]['weight'] === 300 && ! array_key_exists('height', $request['items'][0]));
     expect(Order::count())->toBe(1);
     $this->assertDatabaseCount('shipments', 0);
-});
-
-it('selects verified shipping and submits the full balance privately exactly once', function () {
-    [$order, $user, $address] = settlementOrder();
-    $service = app(OrderSettlementService::class);
-    $service->selectShipping($order, $user, settlementShipping($address));
-    expect($service->summary($order->fresh()))->toMatchArray(['shipping_cost' => '20000.00', 'outstanding' => '85000.00', 'shipping_selected' => true]);
-    expect($order->fresh()->total)->toBe('175000.00')->and($order->shipments()->firstOrFail()->items()->sum('quantity'))->toBe(3);
-    $proof = UploadedFile::fake()->image('proof.png');
-    $data = ['submission_key' => (string) Str::uuid(), 'amount' => '85000.00', 'bank_account_index' => 0];
-    $submission = $service->submit($order, $user, $data, $proof);
-    expect($submission->amount)->toBe('85000.00')->and($submission->status)->toBe('pending')->and($submission->pending_slot)->toBe(1)->and($submission->bank_account_snapshot['account_number'])->toBe('001234');
-    Storage::disk('local')->assertExists($submission->proof_path);
-    expect($service->submit($order, $user, $data, $proof)->id)->toBe($submission->id);
-    expect($order->fresh()->payment_status->value)->toBe('unpaid');
-    $this->assertDatabaseCount('order_payment_submissions', 1);
-    $this->assertDatabaseCount('wallet_transactions', 0);
-    $this->assertDatabaseCount('book_stock_movements', 0);
-    expect(Storage::disk('local')->allFiles())->toHaveCount(1);
-});
-
-it('completes LAWAS approval without changing PO readiness and allows rejected resubmission', function () {
-    [$order, $user, $address] = settlementOrder();
-    $service = app(OrderSettlementService::class);
-    $admin = User::factory()->create(['role' => 'admin']);
-    $service->selectShipping($order, $user, settlementShipping($address));
-    $first = $service->submit($order, $user, ['submission_key' => (string) Str::uuid(), 'amount' => '85000.00', 'bank_account_index' => 0], UploadedFile::fake()->image('first.png'));
-    app(OrderPaymentReviewService::class)->review($first, $admin, ['status' => 'rejected', 'reason' => 'Bukti belum jelas.']);
-    expect(fn () => $service->selectShipping($order->fresh(), $user, settlementShipping($address)))->toThrow(ValidationException::class);
-    $second = $service->submit($order->fresh(), $user, ['submission_key' => (string) Str::uuid(), 'amount' => '85000.00', 'bank_account_index' => 0], UploadedFile::fake()->image('second.png'));
-    app(OrderPaymentReviewService::class)->review($second, $admin, ['status' => 'approved']);
-    expect($service->summary($order->fresh()))->toMatchArray(['historical_paid' => '90000.00', 'approved_paid' => '85000.00', 'total' => '175000.00', 'outstanding' => '0.00']);
-    expect($order->fresh()->payment_status->value)->toBe('paid')->and($order->fresh()->status->value)->toBe('waiting_preorder');
-    expect($order->items()->whereNotNull('preorder_ready_at')->exists())->toBeFalse();
-    expect(Storage::disk('local')->allFiles())->toHaveCount(2);
-    $this->assertDatabaseCount('wallet_transactions', 0);
-    $this->assertDatabaseCount('book_stock_movements', 0);
-});
-
-it('locks the first shipping choice against direct changes', function () {
-    [$order, $user, $address] = settlementOrder();
-    $service = app(OrderSettlementService::class);
-    $service->selectShipping($order, $user, settlementShipping($address));
-    $saved = $order->fresh()->getAttributes();
-    $snapshot = $order->shippingAddress()->firstOrFail()->getAttributes();
-    $shipment = $order->shipments()->firstOrFail();
-    $other = $user->addresses()->create([...$address->only(['destination_contact_name', 'destination_contact_phone', 'destination_contact_email', 'destination_address', 'destination_postal_code', 'destination_area_id', 'subdistrict_name', 'destination_latitude', 'destination_longitude']), 'label' => 'Kantor']);
-    $this->actingAs($user)->post('/customer/dashboard/orders/'.$order->id.'/settlement/shipping', [...settlementShipping($other), 'courier_type' => 'OTHER', 'shipping_cost' => '1.00'])->assertSessionHasErrors('settlement');
-    expect(fn () => $service->rates($order, $address))->toThrow(ValidationException::class);
-    expect($order->fresh()->getAttributes())->toBe($saved)->and($order->shippingAddress()->firstOrFail()->getAttributes())->toBe($snapshot);
-    expect($order->shipments()->count())->toBe(1)->and($shipment->statusHistories()->count())->toBe(1);
 });
 
 it('rolls back the shipping claim when a later write fails', function () {
@@ -154,42 +233,11 @@ it('rolls back the shipping claim when a later write fails', function () {
     $this->assertDatabaseCount('shipments', 0);
 });
 
-it('keeps shipping locked when the saved rate changes before payment', function () {
-    [$order, $user, $address] = settlementOrder();
-    $service = app(OrderSettlementService::class);
-    $service->selectShipping($order, $user, settlementShipping($address));
-    Http::swap(new Factory);
-    Http::preventStrayRequests();
-    Http::fake(['api.biteship.com/v1/rates/couriers' => Http::response(['success' => true, 'pricing' => [['courier_code' => 'jne', 'courier_service_code' => 'REG', 'price' => 25000]]])]);
-    try {
-        $service->submit($order, $user, ['submission_key' => (string) Str::uuid(), 'amount' => '85000.00', 'bank_account_index' => 0], UploadedFile::fake()->image('proof.png'));
-        $this->fail('Tarif berubah seharusnya ditolak.');
-    } catch (ValidationException $exception) {
-        expect($exception->errors()['settlement'][0])->toContain('Hubungi admin');
-    }
-    expect($order->fresh()->shipping_selected_at)->not->toBeNull();
-    $this->assertDatabaseCount('order_payment_submissions', 0);
-    expect(Storage::disk('local')->allFiles())->toBeEmpty();
-});
-
 it('rejects invalid snapshot dimensions before requesting rates', function () {
     [$order, , $address] = settlementOrder();
     $order->items()->firstOrFail()->update(['height' => '-1']);
     expect(fn () => app(OrderSettlementService::class)->rates($order, $address))->toThrow(ValidationException::class);
     Http::assertNothingSent();
-});
-
-it('locks shipping while pending and rejects partial amounts or reused keys with changed proof', function () {
-    [$order, $user, $address] = settlementOrder();
-    $service = app(OrderSettlementService::class);
-    $service->selectShipping($order, $user, settlementShipping($address));
-    $data = ['submission_key' => (string) Str::uuid(), 'amount' => '84000.00', 'bank_account_index' => 0];
-    expect(fn () => $service->submit($order, $user, $data, UploadedFile::fake()->image('proof.png')))->toThrow(ValidationException::class);
-    $data['amount'] = '85000.00';
-    $service->submit($order, $user, $data, UploadedFile::fake()->image('proof.png'));
-    expect(fn () => $service->selectShipping($order, $user, settlementShipping($address)))->toThrow(ValidationException::class);
-    expect(fn () => $service->submit($order, $user, $data, UploadedFile::fake()->image('changed.png', 20, 20)))->toThrow(ValidationException::class);
-    expect(Storage::disk('local')->allFiles())->toHaveCount(1);
 });
 
 it('rejects foreign owners archived imports and forged shipping prices', function () {
@@ -200,29 +248,6 @@ it('rejects foreign owners archived imports and forged shipping prices', functio
     $order->update(['import_metadata' => ['original_status' => 'shipping']]);
     expect(fn () => $service->rates($order->fresh(), $address))->toThrow(ValidationException::class);
     $this->assertDatabaseCount('shipments', 0);
-});
-
-it('exposes private settlement totals and history without storage paths', function () {
-    [$order, $user, $address] = settlementOrder();
-    $service = app(OrderSettlementService::class);
-    $service->selectShipping($order, $user, settlementShipping($address));
-    $submission = $service->submit($order, $user, ['submission_key' => (string) Str::uuid(), 'amount' => '85000.00', 'bank_account_index' => 0], UploadedFile::fake()->image('proof.png'));
-    $this->actingAs($user)->get('/customer/dashboard/orders/'.$order->id)->assertOk()->assertInertia(fn ($page) => $page
-        ->where('order.source', 'imported')->where('order.settlement.summary.outstanding', '85000.00')
-        ->where('order.settlement.locked', true)->where('order.settlement.submissions.0.id', $submission->id)
-        ->missing('order.settlement.submissions.0.proof_path')->missing('order.import_metadata')
-        ->has('settlement_addresses', 1)->has('settlement_banks', 1));
-});
-
-it('exposes settlement endpoints only to the order owner', function () {
-    [$order, $user, $address] = settlementOrder();
-    $base = '/customer/dashboard/orders/'.$order->id.'/settlement';
-    $this->actingAs(User::factory()->create(['role' => 'customer']))->getJson($base.'/rates?address_id='.$address->id)->assertNotFound();
-    Http::assertNothingSent();
-    $this->actingAs($user)->getJson($base.'/rates?address_id='.$address->id)->assertOk()->assertJsonPath('rates.0.price', '20000.00');
-    $this->post($base.'/shipping', settlementShipping($address))->assertRedirect();
-    $this->post($base.'/submissions', ['submission_key' => (string) Str::uuid(), 'amount' => '85000.00', 'bank_account_index' => 0, 'proof' => UploadedFile::fake()->image('proof.png')])->assertRedirect();
-    expect($order->paymentSubmissions()->count())->toBe(1);
 });
 
 it('revalidates item and address changes made during the provider request', function () {

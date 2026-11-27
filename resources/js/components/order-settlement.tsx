@@ -4,11 +4,8 @@ import { LockKeyhole } from 'lucide-react';
 import type { FormEvent } from 'react';
 import InputError from '@/components/input-error';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Textarea } from '@/components/ui/textarea';
-import { exactRupiah as rupiah, formatDate } from '@/lib/format';
-import type { CustomerBankAccount } from '@/types/customer-dashboard';
+import { exactRupiah as rupiah } from '@/lib/format';
 
 export type Settlement = {
     archived: boolean;
@@ -17,7 +14,7 @@ export type Settlement = {
         subtotal: string;
         historical_dp: string;
         historical_paid: string;
-        approved_paid: string;
+        wallet_paid: string;
         outstanding_books: string;
         shipping_cost: string;
         total: string;
@@ -26,16 +23,6 @@ export type Settlement = {
         shipping_selected: boolean;
         books_paid: boolean;
     };
-    submissions: {
-        id: number;
-        amount: string;
-        status: 'pending' | 'approved' | 'rejected';
-        reason: string | null;
-        bank_account: CustomerBankAccount;
-        proof_url: string;
-        created_at: string | null;
-        reviewed_at: string | null;
-    }[];
 };
 export type SettlementAddress = {
     id: number;
@@ -45,7 +32,6 @@ export type SettlementAddress = {
     destination_address: string;
     destination_postal_code: string;
 };
-export type SettlementBank = CustomerBankAccount & { index: number };
 type Rate = {
     courier_company: string;
     courier_type: string;
@@ -59,20 +45,15 @@ export default function OrderSettlement({
     settlement,
     admin = false,
     addresses = [],
-    banks = [],
+    balance = '0.00',
 }: {
     orderId: number;
     settlement: Settlement;
     admin?: boolean;
     addresses?: SettlementAddress[];
-    banks?: SettlementBank[];
+    balance?: string;
 }) {
     const summary = settlement.summary;
-    const labels = {
-        pending: 'Menunggu pemeriksaan',
-        approved: 'Disetujui',
-        rejected: 'Ditolak',
-    };
     return (
         <div
             data-order-settlement={admin ? 'admin' : undefined}
@@ -96,17 +77,17 @@ export default function OrderSettlement({
                             aria-hidden="true"
                         />
                         <h2 className="order-detail-settlement-title font-heading text-lg font-bold">
-                            Pesanan import · Pelunasan transfer
+                            Pesanan import · Pelunasan saldo
                         </h2>
                         <span className="order-detail-desktop">
                             {settlement.archived
                                 ? 'Pesanan impor · Arsip historis'
-                                : 'Pesanan impor · Pelunasan transfer'}
+                                : 'Pesanan impor · Pelunasan saldo'}
                         </span>
                         <p className="text-muted-foreground text-sm">
                             {settlement.archived
                                 ? 'Arsip historis. Tidak menerima pembayaran atau perubahan pengiriman.'
-                                : 'DP hanya informasi, bukan pengurang tagihan. Transfer diperiksa admin sebelum pesanan dapat diproses.'}
+                                : 'DP hanya informasi, bukan pengurang tagihan. Pelanggan melunasi sisa tagihan dengan saldo wallet.'}
                         </p>
                     </div>
                     <dl className="grid gap-2 text-sm">
@@ -121,8 +102,8 @@ export default function OrderSettlement({
                                 rupiah(summary.historical_paid),
                             ],
                             [
-                                'Transfer disetujui',
-                                rupiah(summary.approved_paid),
+                                'Dibayar dengan saldo',
+                                rupiah(summary.wallet_paid),
                             ],
                             ['Sisa buku', rupiah(summary.outstanding_books)],
                             ['Berat total', `${summary.weight} gram`],
@@ -170,123 +151,10 @@ export default function OrderSettlement({
                     orderId={orderId}
                     summary={summary}
                     addresses={addresses}
-                    banks={banks}
+                    balance={balance}
                 />
             )}
-            {!settlement.archived && settlement.locked && (
-                <p className="text-muted-foreground text-sm">
-                    {settlement.submissions.some(
-                        (submission) => submission.status === 'pending',
-                    )
-                        ? 'Bukti transfer sedang diperiksa admin.'
-                        : 'Pembayaran tidak dapat diajukan untuk kondisi pesanan saat ini.'}
-                </p>
-            )}
-            {settlement.submissions.length > 0 && (
-                <div className="order-detail-transfer-history space-y-3 border-t pt-4">
-                    <h3 className="font-semibold">Riwayat bukti transfer</h3>
-                    {settlement.submissions.map((submission) => (
-                        <div
-                            key={submission.id}
-                            className="space-y-2 rounded-lg border p-3 text-sm"
-                        >
-                            <div className="flex flex-wrap items-baseline justify-between gap-2">
-                                <p className="font-semibold">
-                                    {labels[submission.status]}
-                                </p>
-                                <p className="font-semibold">
-                                    {rupiah(submission.amount)}
-                                </p>
-                            </div>
-                            <p>
-                                {submission.bank_account.bank_name} ·{' '}
-                                {submission.bank_account.account_number} ·{' '}
-                                {submission.bank_account.account_holder}
-                            </p>
-                            <p className="text-muted-foreground">
-                                Diajukan {formatDate(submission.created_at)}
-                                {submission.reviewed_at &&
-                                    ` · Diperiksa ${formatDate(submission.reviewed_at)}`}
-                            </p>
-                            {submission.reason && (
-                                <p className="break-words">
-                                    Alasan: {submission.reason}
-                                </p>
-                            )}
-                            <a
-                                href={submission.proof_url}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="text-primary underline"
-                            >
-                                Lihat / unduh bukti #{submission.id}
-                            </a>
-                            {admin &&
-                                !settlement.archived &&
-                                submission.status === 'pending' && (
-                                    <PaymentReview
-                                        submissionId={submission.id}
-                                    />
-                                )}
-                        </div>
-                    ))}
-                </div>
-            )}
         </div>
-    );
-}
-
-function PaymentReview({ submissionId }: { submissionId: number }) {
-    const form = useForm({
-        status: 'approved' as 'approved' | 'rejected',
-        reason: '',
-    });
-    function submit(event: FormEvent) {
-        event.preventDefault();
-        if (
-            !window.confirm(
-                form.data.status === 'approved'
-                    ? 'Setujui transfer sesuai bukti dan nominal tagihan? Keputusan tidak dapat diubah.'
-                    : 'Tolak bukti transfer ini?',
-            )
-        )
-            return;
-        form.patch(`/admin/order-payments/${submissionId}`, {
-            preserveScroll: true,
-        });
-    }
-    return (
-        <form onSubmit={submit} className="grid gap-2 pt-2">
-            <Label htmlFor={`decision-${submissionId}`}>Keputusan</Label>
-            <select
-                id={`decision-${submissionId}`}
-                className="bg-background min-h-10 rounded-md border px-3"
-                value={form.data.status}
-                onChange={(event) =>
-                    form.setData(
-                        'status',
-                        event.target.value as 'approved' | 'rejected',
-                    )
-                }
-                disabled={form.processing}
-            >
-                <option value="approved">Setujui</option>
-                <option value="rejected">Tolak</option>
-            </select>
-            <Label htmlFor={`reason-${submissionId}`}>
-                Alasan (wajib untuk penolakan, terlihat customer)
-            </Label>
-            <Textarea
-                id={`reason-${submissionId}`}
-                maxLength={2000}
-                value={form.data.reason}
-                onChange={(event) => form.setData('reason', event.target.value)}
-                required={form.data.status === 'rejected'}
-                disabled={form.processing}
-            />
-            <InputError message={form.errors.reason || form.errors.status} />
-            <Button disabled={form.processing}>Simpan keputusan</Button>
-        </form>
     );
 }
 
@@ -294,14 +162,15 @@ function CustomerSettlement({
     orderId,
     summary,
     addresses,
-    banks,
+    balance,
 }: {
     orderId: number;
     summary: Settlement['summary'];
     addresses: SettlementAddress[];
-    banks: SettlementBank[];
+    balance: string;
 }) {
     const base = `/customer/dashboard/orders/${orderId}/settlement`;
+    const [changingShipping, setChangingShipping] = useState(false);
     const [addressId, setAddressId] = useState('');
     const [rates, setRates] = useState<Rate[]>([]);
     const [loading, setLoading] = useState(false);
@@ -312,12 +181,10 @@ function CustomerSettlement({
         courier_type: '',
         shipping_cost: '',
     });
-    const payment = useForm({
-        submission_key: crypto.randomUUID(),
-        amount: summary.outstanding,
-        bank_account_index: '',
-        proof: null as File | null,
-    });
+    const payment = useForm({ amount: summary.outstanding });
+    const enoughBalance =
+        BigInt(balance.replace('.', '')) >=
+        BigInt(summary.outstanding.replace('.', ''));
     async function getRates() {
         setLoading(true);
         setError('');
@@ -358,25 +225,38 @@ function CustomerSettlement({
         }));
         shipping.post(`${base}/shipping`, {
             preserveScroll: true,
-            onSuccess: () => setRates([]),
+            onSuccess: () => {
+                setRates([]);
+                setChangingShipping(false);
+                payment.clearErrors();
+            },
         });
     }
     function submit(event: FormEvent) {
         event.preventDefault();
         payment.transform((data) => ({ ...data, amount: summary.outstanding }));
-        payment.post(`${base}/submissions`, {
-            forceFormData: true,
+        payment.post(`${base}/payment`, {
             preserveScroll: true,
         });
     }
     return (
         <div className="space-y-4 border-t pt-4">
-            {!summary.shipping_selected && (
+            {(!summary.shipping_selected || changingShipping) && (
                 <div className="grid gap-2">
                     <p className="text-sm">
-                        Pastikan alamat dan layanan benar. Pilihan pengiriman
-                        tidak dapat diubah setelah disimpan.
+                        Pilih alamat dan layanan pengiriman untuk menghitung
+                        tagihan.
                     </p>
+                    {changingShipping && (
+                        <Button
+                            type="button"
+                            variant="outline"
+                            disabled={shipping.processing}
+                            onClick={() => setChangingShipping(false)}
+                        >
+                            Batal ubah pengiriman
+                        </Button>
+                    )}
                     <Label htmlFor="settlement-address">Alamat tujuan</Label>
                     <select
                         id="settlement-address"
@@ -445,70 +325,55 @@ function CustomerSettlement({
                     ))}
                 </div>
             )}
-            {summary.shipping_selected && summary.outstanding !== '0.00' ? (
-                <form onSubmit={submit} className="grid gap-3 border-t pt-4">
-                    <p className="text-sm">
-                        Transfer sesuai sisa pelunasan ke rekening yang dipilih.
-                        Unggah bukti setelah transfer.
-                    </p>
-                    <Label htmlFor="settlement-bank">
-                        Rekening tujuan transfer
-                    </Label>
-                    <select
-                        id="settlement-bank"
-                        className="bg-background min-h-10 w-full min-w-0 rounded-md border px-3"
-                        value={payment.data.bank_account_index}
-                        onChange={(event) =>
-                            payment.setData(
-                                'bank_account_index',
-                                event.target.value,
-                            )
-                        }
-                        required
-                        disabled={payment.processing}
-                    >
-                        <option value="">Pilih rekening</option>
-                        {banks.map((bank) => (
-                            <option key={bank.index} value={bank.index}>
-                                {bank.bank_name} · {bank.account_number} ·{' '}
-                                {bank.account_holder}
-                            </option>
-                        ))}
-                    </select>
-                    <Label htmlFor="settlement-proof">
-                        Bukti transfer (JPG, PNG, PDF; maksimal 5 MB)
-                    </Label>
-                    <Input
-                        id="settlement-proof"
-                        type="file"
-                        accept="image/jpeg,image/png,application/pdf"
-                        required
-                        disabled={payment.processing}
-                        onChange={(event) =>
-                            payment.setData(
-                                'proof',
-                                event.target.files?.[0] ?? null,
-                            )
-                        }
-                    />
+            {summary.shipping_selected && (
+                <form onSubmit={submit} className="grid gap-3">
+                    <dl className="grid gap-2 text-sm">
+                        <div className="flex justify-between gap-3">
+                            <dt>Sisa tagihan</dt>
+                            <dd className="font-semibold">
+                                {rupiah(summary.outstanding)}
+                            </dd>
+                        </div>
+                        <div className="flex justify-between gap-3">
+                            <dt>Saldo tersedia</dt>
+                            <dd className="font-semibold">{rupiah(balance)}</dd>
+                        </div>
+                    </dl>
                     <InputError
                         message={Object.values(payment.errors).join(' ')}
                     />
-                    {payment.progress && (
-                        <p role="status" className="text-sm">
-                            Mengunggah {payment.progress.percentage}%
+                    {enoughBalance ? (
+                        <Button
+                            disabled={
+                                payment.processing ||
+                                shipping.processing ||
+                                changingShipping
+                            }
+                        >
+                            Bayar dengan Saldo
+                        </Button>
+                    ) : (
+                        <p className="text-sm">
+                            Saldo belum cukup.{' '}
+                            <Link
+                                className="text-primary underline"
+                                href="/customer/dashboard/wallets"
+                            >
+                                Isi saldo
+                            </Link>
                         </p>
                     )}
-                    <Button disabled={payment.processing || !banks.length}>
-                        Ajukan bukti pelunasan
-                    </Button>
+                    {!changingShipping && (
+                        <Button
+                            type="button"
+                            variant="outline"
+                            disabled={payment.processing || shipping.processing}
+                            onClick={() => setChangingShipping(true)}
+                        >
+                            Pilih ulang pengiriman
+                        </Button>
+                    )}
                 </form>
-            ) : (
-                <p className="text-muted-foreground text-sm">
-                    {summary.outstanding === '0.00'
-                        ? 'Sisa tagihan nol. Hubungi admin untuk konfirmasi; tidak menerima pengajuan Rp0.'
-                        : 'Pilih pengiriman sebelum mengajukan bukti transfer.'}
-                </p>
             )}
         </div>
     );

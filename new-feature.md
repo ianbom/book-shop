@@ -1,8 +1,8 @@
-# Import Pesanan Lawas dan Pelunasan Transfer
+# Import Pesanan Lawas dan Pelunasan Saldo
 
 Tanggal spesifikasi: 29 Oktober 2026.
 
-Status: spesifikasi perubahan yang akan diimplementasikan. Penambahan dokumen ini tidak berarti fitur sudah tersedia. Keputusan bisnis yang sudah disepakati dibedakan dari rancangan teknis dan hal yang masih perlu dikonfirmasi.
+Spesifikasi alur impor pesanan lawas, kredit saldo lama, dan pelunasan lewat wallet.
 
 ## Aturan import Excel terbaru — 3 November 2026
 
@@ -10,18 +10,18 @@ Aturan ini menggantikan ketentuan status dan pengiriman import yang bertentangan
 
 - Status Excel hanya `processing`, `delivered`, `completed`. `delivered` dipetakan ke `shipping`; admin menyelesaikan manual ke `completed`.
 - `delivered`/`completed` wajib alamat dan kode pos teks lima digit pada setiap baris. `total sudah dibayar` wajib sama dengan `harga total` tiap baris; nominal berbeda ditolak. DP tetap informasi.
-- Keduanya disimpan lunas dengan snapshot `order_shipping_addresses`, read-only bagi customer, tanpa bukti transfer, shipment, booking, saldo, atau stok fiktif. Ongkir historis tidak dicatat; nilai default nol bukan berarti gratis.
-- `processing` boleh tanpa alamat/kode pos. Jika diisi, format tetap divalidasi; nilai asli hanya metadata, tidak dibuat snapshot pengiriman. Customer wajib memilih alamat/pengiriman lalu membayar sisa buku + ongkir melalui alur pelunasan existing.
+- Keduanya disimpan lunas dengan snapshot `order_shipping_addresses`, read-only bagi customer, tanpa shipment, booking, debit pelunasan, atau mutasi stok. Ongkir historis tidak dicatat; nilai default nol bukan berarti gratis.
+- `processing` boleh tanpa alamat/kode pos. Jika diisi, format tetap divalidasi; nilai asli hanya metadata, tidak dibuat snapshot pengiriman. Customer wajib memilih alamat/pengiriman lalu membayar sisa buku + ongkir dengan saldo wallet.
 - Pengecualian admin hanya import original `delivered`, status sekarang `shipping`, paid, snapshot lengkap, outstanding nol, tujuan `completed`. Arsip lama tidak dibuka kembali.
 
 ## 1. Tujuan dan Batas Fitur
 
-Admin membutuhkan cara memasukkan pesanan lawas dari Excel beserta customer, buku, kategori, kode preorder (PO), ETA, dan riwayat pembayaran. Customer kemudian dapat melihat pesanan tersebut, memilih pengiriman, dan melunasi sisa tagihan dengan mengunggah bukti transfer langsung pada pesanan.
+Admin membutuhkan cara memasukkan pesanan lawas dari Excel beserta customer, buku, kategori, kode preorder (PO), ETA, dan riwayat pembayaran. Customer kemudian dapat melihat pesanan tersebut, memilih pengiriman, dan melunasi sisa tagihan dengan saldo wallet langsung pada pesanan.
 
 | Aspek            | Pesanan baru dari website                        | Pesanan lawas hasil import                                      |
 | ---------------- | ------------------------------------------------ | --------------------------------------------------------------- |
 | Pembuatan        | Keranjang dan checkout                           | Excel, pemeriksaan draf, penyimpanan admin                      |
-| Pembayaran       | Saldo wallet, seperti sekarang                   | Pembayaran historis dan pelunasan transfer yang disetujui admin |
+| Pembayaran       | Saldo wallet                                     | Pembayaran historis dan pelunasan saldo                         |
 | Pemilihan ongkir | Saat checkout                                    | Setelah import, ketika customer menyiapkan pelunasan            |
 | Pengurangan stok | Mengikuti checkout yang sudah ada                | Tidak mengurangi stok saat import                               |
 | Jenis item       | Ready stock atau preorder sesuai aturan checkout | Seluruh item bertipe preorder                                   |
@@ -37,7 +37,7 @@ Fitur ini tidak mengganti checkout wallet, tidak menjadikan transfer sebagai pil
 - Nilai harga, diskon, DP, dan pembayaran merupakan nilai masing-masing baris. Nilai tersebut dijumlahkan sesuai kelompok pesanan.
 - Total DP hanya informasi historis. Pengurang tagihan adalah total sudah dibayar, bukan DP.
 - Pelunasan baru wajib mencakup seluruh sisa harga buku beserta ongkir, bukan cicilan tambahan.
-- Bukti transfer baru harus disetujui admin sebelum dihitung sebagai pembayaran.
+- Pelunasan saldo langsung mencatat debit dan status lunas. Top-up wallet tetap menerima transfer manual.
 - Import tidak mengurangi stok dan tidak membuat pergerakan stok keluar.
 - Semua item hasil import adalah preorder; kode PO dan ETA berasal dari Excel.
 - SKU, ISBN, penulis, dan dimensi boleh kosong. Jangan mengisi nilai fiktif untuk melewati validasi.
@@ -68,12 +68,15 @@ Acuan saat dokumen dibuat adalah `template-order.xlsx`, sheet `Sheet1`, dengan s
 | `alamat`               | Alamat historis untuk diperiksa customer                     |
 | `status pesanan`       | Status historis yang perlu dipetakan ke status aplikasi      |
 | `berat perbuku (gram)` | Berat satu buku dalam gram, wajib bilangan bulat positif     |
+| Saldo Lama | Kredit wallet opsional per email customer, dalam rupiah |
 
-Template belum memiliki nomor telepon, SKU, ISBN, penulis, dan dimensi. Empat atribut buku terakhir boleh null. Nomor telepon serta kelengkapan alamat yang diperlukan pengiriman harus dilengkapi customer sebelum meminta tarif atau mengajukan pembayaran.
+Template belum memiliki nomor telepon, SKU, ISBN, penulis, dan dimensi. Empat atribut buku terakhir boleh null. Nomor telepon serta kelengkapan alamat yang diperlukan pengiriman harus dilengkapi customer sebelum meminta tarif atau membayar.
 
 Rancangan validasi: kode order, email, nama customer, nama buku, kode PO, kategori, qty, nominal, ETA, dan berat harus cukup untuk membentuk pesanan valid. Qty berupa bilangan bulat positif; berat positif; nominal tidak negatif; diskon tidak melebihi harga satuan dikali qty. Nominal kosong tidak boleh diam-diam dianggap nol tanpa aturan template yang jelas. Nilai nol ditulis eksplisit pada contoh template.
 
 Header wajib yang hilang, email tidak valid, tanggal ambigu, angka tidak valid, serta konflik data ditampilkan sebagai kesalahan, bukan dibetulkan dengan tebakan. Formula Excel tidak dieksekusi oleh aplikasi; hasil yang tidak dapat dibaca dengan aman perlu dikoreksi menjadi nilai literal. Kolom yang tidak didukung tidak boleh dibuang diam-diam: tampilkan pemberitahuan.
+
+Saldo Lama boleh kosong atau nol. Nominal positif dikreditkan sekali per email ternormalisasi pada commit grup valid pertama yang memuatnya, termasuk bila akun sudah punya saldo. Nominal yang sama pada baris, pesanan, atau file lain tidak dikreditkan ulang. Nominal yang bertentangan memblokir grup terkait sampai dikoreksi atau dikosongkan. File tanpa kolom ini tetap diterima.
 
 Hanya `berat perbuku (gram)` yang digunakan. Kolom lama tidak didukung dan tidak menjadi fallback; file tanpa header gram ditolak. Total berat dihitung dari berat gram per buku dikalikan qty.
 
@@ -149,10 +152,10 @@ Untuk satu pesanan:
 total_buku = jumlah(total_baris)
 total_dp_historis = jumlah(total_dp)
 pembayaran_historis = jumlah(total_sudah_dibayar)
-pembayaran_transfer_disetujui = jumlah(pembayaran baru berstatus approved)
+pelunasan_saldo = jumlah debit wallet yang tercatat pada pesanan
 sisa_buku_awal = total_buku - pembayaran_historis
 total_tagihan = total_buku + ongkir_terpilih
-sisa_tagihan = total_tagihan - pembayaran_historis - pembayaran_transfer_disetujui
+sisa_tagihan = total_tagihan - pembayaran_historis - pelunasan_saldo
 ```
 
 DP tidak muncul sebagai pengurang. Diskon Excel tidak dipotong lagi sebagai voucher. Pembayaran historis tidak dibuat sebagai top-up maupun debit wallet. Gunakan representasi nominal eksak mengikuti presisi database, bukan floating-point untuk perhitungan keuangan.
@@ -169,7 +172,7 @@ Contoh dua baris dengan kode `LAWAS-001`:
 | 1     | Rp60.000     | 2   | Rp10.000 | Rp110.000   | Rp50.000 | Rp80.000      | 300 gram       |
 | 2     | Rp50.000     | 1   | Rp5.000  | Rp45.000    | Rp20.000 | Rp10.000      | 500 gram       |
 
-Hasil: satu pesanan, tiga eksemplar, total buku Rp155.000, DP Rp70.000, pembayaran historis Rp90.000, sisa buku Rp65.000, dan berat 1.100 gram. Jika ongkir terpilih Rp20.000, customer melunasi Rp85.000. Persetujuan pembayaran tersebut menghasilkan total pembayaran Rp175.000 dan sisa nol.
+Hasil: satu pesanan, tiga eksemplar, total buku Rp155.000, DP Rp70.000, pembayaran historis Rp90.000, sisa buku Rp65.000, dan berat 1.100 gram. Jika ongkir terpilih Rp20.000, customer melunasi Rp85.000. Pembayaran saldo tersebut menghasilkan total pembayaran Rp175.000 dan sisa nol.
 
 Jika harga total Excel tidak cocok dengan rumus, tampilkan keduanya dan minta koreksi. Kelebihan pembayaran historis tidak boleh disembunyikan dengan memaksa sisa menjadi nol; tandai untuk penanganan sesuai keputusan bisnis yang belum ditetapkan.
 
@@ -178,17 +181,16 @@ Jika harga total Excel tidak cocok dengan rumus, tampilkan keduanya dan minta ko
 1. Customer login. Customer baru memakai password awal, lalu diarahkan ke halaman wajib ganti password sebelum dashboard atau pesanan dapat diakses.
 2. Customer lama tetap menggunakan kredensialnya. Tidak ada kewajiban mengganti password akibat import jika akunnya tidak dibuat oleh proses ini.
 3. Customer membuka daftar dan detail pesanan miliknya. Tampilkan label pesanan import, item, kode PO, ETA bulan/tahun, status pesanan, status pembayaran, dan status pengiriman secara terpisah.
-4. Rincian tagihan menampilkan harga, qty, diskon, total buku, DP informasional, pembayaran historis, pembayaran baru yang disetujui, ongkir, dan sisa tagihan.
+4. Rincian tagihan menampilkan harga, qty, diskon, total buku, DP informasional, pembayaran historis, pelunasan dari saldo, ongkir, dan sisa tagihan.
 5. Customer memeriksa alamat historis, memilih atau melengkapi alamat tujuan, kode pos, penerima, dan kontak yang diperlukan.
 6. Sistem meminta tarif berdasarkan seluruh item pesanan, bukan keranjang customer saat ini. Customer memilih ekspedisi dan layanan untuk satu pesanan gabungan.
-7. Sistem menampilkan nominal pelunasan akhir. Customer membayar seluruh sisa beserta ongkir ke rekening tujuan yang ditampilkan aplikasi, kemudian mengunggah bukti transfer.
-8. Pesanan menampilkan status menunggu pemeriksaan. Saldo wallet tidak didebit maupun dikreditkan; bukti pending belum mengurangi tagihan.
-9. Jika ditolak, customer melihat alasan lalu mengajukan bukti kembali. Bukti lama dipertahankan sebagai riwayat, bukan ditimpa.
-10. Jika disetujui, pembayaran tercatat sekali, sisa dihitung ulang, dan pesanan ditandai lunas apabila seluruh tagihan telah terpenuhi. Proses pemenuhan tetap mengikuti kesiapan preorder.
+7. Customer melihat sisa tagihan dan saldo tersedia, lalu menekan **Bayar dengan Saldo**. Jika saldo kurang, customer mengisi saldo lewat alur top-up.
+8. Server memeriksa kembali ongkir sebelum mendebit saldo. Jika tarif berubah, customer memilih ulang layanan pengiriman. Jika tagihan nol saat pemilihan disimpan, pesanan langsung lunas tanpa transaksi wallet.
+9. Debit saldo, transaksi pembayaran, dan status lunas dicatat bersama. Pesanan tetap processing sampai admin melanjutkan pemenuhan.
 
 Middleware wajib ganti password harus melindungi akses server, bukan sekadar menyembunyikan menu. Tetap izinkan halaman/aksi perubahan password dan logout. Perubahan password yang berhasil mencabut penanda wajib ganti; alur reset password perlu menangani penanda tersebut secara konsisten setelah password baru yang valid disimpan.
 
-## 8. Pengiriman dan Pemeriksaan Bukti oleh Admin
+## 8. Pengiriman dan Penyesuaian Saldo oleh Admin
 
 ### 8.1 Ongkir
 
@@ -196,19 +198,11 @@ Saat import, ongkir belum dihitung dan belum ada booking pengiriman. Biaya nol p
 
 Berat adalah jumlah qty dikali berat per buku dari snapshot item. Dimensi yang tidak tersedia tidak diisi ukuran palsu; jika layanan tertentu memerlukannya, minta pelengkapan sebelum tarif dapat dipakai. Gunakan kembali transport/API tarif yang tersedia dengan pemetaan item pesanan khusus.
 
-Tarif dan layanan diverifikasi di server sebelum pengajuan bukti. Jangan mempercayai nominal ongkir dari browser. Perubahan alamat, layanan, atau isi tagihan membatalkan pilihan tarif lama dan memerlukan perhitungan ulang sebelum pengajuan.
+Tarif dan layanan diverifikasi pada pemilihan dan saat pelunasan. Pilihan pengiriman dapat diganti selama pelunasan belum tercatat.
 
-### 8.2 Review pembayaran
+### 8.2 Penyesuaian saldo
 
-Admin membuka detail pesanan atau daftar pemeriksaan untuk melihat bukti, pemilik pesanan, nominal pelunasan, riwayat pembayaran, dan pilihan pengiriman. Admin menyetujui atau menolak dengan alasan yang terlihat pada customer.
-
-Rancangan status pengajuan adalah `pending`, `approved`, dan `rejected`, terpisah dari status pesanan dan pengiriman. Batasi satu pengajuan pending per pesanan. Pengajuan hanya tersedia pada pesanan import yang memenuhi syarat pembayaran, bukan pesanan batal atau pesanan website.
-
-Selama pengajuan pending, kunci perubahan alamat, layanan, ongkir, dan nominal terkait agar bukti diperiksa terhadap tagihan yang sama. Persetujuan memeriksa ulang status dan nominal di bawah row lock, lalu mencatat pembayaran serta perubahan status dalam satu transaksi. Klik persetujuan berulang tidak boleh menambah pembayaran lagi.
-
-Bukti ditolak tidak menambah pembayaran. Bukti disetujui tidak dapat dihapus atau diedit untuk menghilangkan jejak transaksi. Koreksi, pembatalan, dan refund transfer memerlukan kebijakan tersendiri; jangan mengembalikannya otomatis ke wallet.
-
-Jika buku sudah lunas secara historis tetapi ongkir belum dipilih, masih diperlukan penyelesaian pengiriman. Jika setelah pengiriman dipilih sisa benar-benar nol, jangan meminta transfer Rp0; mekanisme konfirmasi tanpa pembayaran baru harus dicatat sebagai kasus yang perlu ditetapkan sebelum implementasi pembayaran.
+Pada daftar customer, admin memilih tambah atau kurangi, nominal positif, dan alasan. Saldo tidak boleh negatif. Perubahan saldo dan log disimpan bersama. Riwayat transaksi mencatat arah, nominal, saldo sebelum dan sesudah, alasan, admin pelaksana, dan waktu.
 
 ## 9. Perubahan Database dan Kontrak Data
 
@@ -216,16 +210,16 @@ Berikut rancangan kebutuhan data, bukan pernyataan bahwa kolomnya sudah dibuat. 
 
 | Area                | Kondisi saat ini / kebutuhan perubahan                                                                                                                                                                                                                                                                                            |
 | ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `orders`            | Sudah memiliki kode unik, user, subtotal, voucher discount, shipping cost, total, wallet amount, serta status. Tambahkan pembedaan asal/metode pembayaran, identitas import idempoten, ringkasan historis atau sumber agregasinya, serta status pemilihan pengiriman. `wallet_amount` import tidak diisi nilai transfer historis. |
+| `orders`            | Sudah memiliki kode unik, user, subtotal, voucher discount, shipping cost, total, wallet amount, serta status. Tambahkan pembedaan asal/metode pembayaran, identitas import idempoten, ringkasan historis atau sumber agregasinya, serta status pemilihan pengiriman. `wallet_amount` import tidak diisi nilai pembayaran historis. |
 | `order_items`       | Sudah memiliki snapshot nama, harga, qty, berat, dimensi, ISBN, penulis, sale type, subtotal, dan ETA. Tambahkan snapshot kode PO, diskon baris, DP historis, pembayaran historis, dan identitas baris sumber yang belum tersedia.                                                                                                |
 | `users`             | Tambahkan penanda wajib ganti password; pertahankan role dan kredensial akun lama.                                                                                                                                                                                                                                                |
 | `books`             | Audit nullable penulis/SKU/ISBN/dimensi pada schema dan validasi. Tipe preorder ditetapkan untuk master baru hasil import; master existing tidak diubah menjadi preorder secara diam-diam.                                                                                                                                        |
 | Referensi           | Gunakan kategori, kode PO, pivot kategori buku, dan normalisasi unik yang sudah ada.                                                                                                                                                                                                                                              |
-| Pembayaran langsung | Perlu record pengajuan berelasi ke order dengan pengunggah, nominal, lokasi bukti, status review, reviewer, waktu review, alasan, serta identitas idempoten. Riwayat historis Excel dan pembayaran baru tetap dapat dibedakan.                                                                                                    |
+| Transaksi wallet | Catat pelunasan, kredit impor dengan kunci unik per email, serta kredit dan debit penyesuaian admin. |
 | Pengiriman          | Gunakan snapshot alamat dan data layanan yang sudah ada; pastikan tarif untuk pesanan import belum berarti shipment sudah dipesan.                                                                                                                                                                                                |
 | Audit               | Catat admin import, asal baris/kelompok, perubahan status, dan keputusan pembayaran.                                                                                                                                                                                                                                              |
 
-Total historis di order, jika disimpan sebagai ringkasan, wajib konsisten dengan item. Pembayaran approved memiliki satu sumber kebenaran; jangan menjumlahkan riwayat yang sama melalui dua tabel atau dua jenis agregat.
+Total historis di order, jika disimpan sebagai ringkasan, wajib konsisten dengan item. Debit wallet memiliki satu sumber kebenaran; jangan menjumlahkan riwayat yang sama melalui dua tabel atau dua jenis agregat.
 
 Gunakan migration tambahan non-destruktif. Pesanan lama diberi default asal website dan tetap memakai aturan wallet semula. Indeks/constraint melindungi kode order dan idempotensi. Jangan menghapus tabel, menulis ulang migration yang sudah terpasang, atau menjalankan `migrate:fresh` pada database aktif.
 
@@ -241,40 +235,38 @@ Gunakan migration tambahan non-destruktif. Pesanan lama diberi default asal webs
 
 ### 10.2 Pelunasan dan pengiriman customer
 
-- Tambahkan endpoint milik customer untuk tarif pesanan import, pemilihan pengiriman, pengajuan bukti, dan akses bukti yang diizinkan.
+- Tambahkan endpoint milik customer untuk tarif pesanan import, pemilihan pengiriman, pelunasan wallet.
 - `app/Services/Customer/BiteshipRates.php` saat ini membentuk payload dari relasi buku. Tambahkan pemetaan dari snapshot item order; jangan mengambil harga/berat historis dari master terkini.
 - `app/Services/Customer/CheckoutService.php` tetap menjadi alur wallet website; jangan mengubahnya menjadi layanan pembayaran campuran.
-- Semua endpoint memeriksa kepemilikan order, asal pesanan, status, kelengkapan alamat, nominal server, dan status pengajuan.
+- Semua endpoint memeriksa kepemilikan order, asal pesanan, status, kelengkapan alamat, nominal server, dan status pembayaran.
 
-### 10.3 Bukti dan persetujuan admin
+### 10.3 Riwayat wallet
 
-- `app/Services/Admin/PaymentProofService.php` saat ini menunjukkan upload bukti oleh admin ke public storage dan penghapusan record; itu belum merupakan workflow persetujuan transfer customer.
-- Source yang diperiksa merujuk `App\Models\PaymentProof`, tetapi file model tersebut tidak ditemukan pada daftar file saat penyusunan. Audit konsistensi model, relasi, migration, dan route sebelum memperluas fitur; jangan menganggap modul bukti existing sudah lengkap.
-- Tambahkan atau lengkapi penyimpanan pengajuan dan ledger pembayaran yang sesuai. Pisahkan bukti historis/admin dari pengajuan customer jika memakai tabel yang sama agar record lama tidak otomatis dianggap pembayaran approved.
-- Tambahkan request/aksi review dan resource dengan nominal, status, reviewer, alasan, serta riwayat. Bukti baru disimpan privat dan diakses melalui authorization, bukan URL publik langsung.
+- Pelunasan menggunakan transaksi order_payment yang terkait pesanan. Kredit saldo lama menggunakan legacy_import_credit. Kedua jenis transaksi terlihat di riwayat wallet.
+- Penyesuaian admin menggunakan jenis kredit/debit yang sudah tersedia. Admin melihat alasan dan identitas pelaksana di riwayat customer.
+- Rekonsiliasi bukti pelunasan transfer dari versi sebelumnya tidak masuk lingkup perubahan ini.
 
 ### 10.4 Halaman dan tipe frontend
 
-- Admin: menu dan halaman review import baru; daftar/detail order menampilkan asal, tagihan historis, snapshot PO/ETA, status pengiriman, serta pemeriksaan bukti.
+- Admin: menu dan halaman review import baru; daftar/detail order menampilkan asal, tagihan historis, snapshot PO/ETA, status pengiriman, serta pelunasan wallet.
 - Customer: `resources/js/pages/customer/dashboard/orders/index.tsx` dan `resources/js/pages/customer/dashboard/orders/show.tsx` menampilkan rincian import dan aksi pelunasan yang sesuai status.
-- Tambahkan halaman wajib ganti password, tampilan pemilihan pengiriman, unggah bukti, status pending, alasan penolakan, dan riwayat pembayaran. Reuse komponen form/modal yang ada.
+- Tambahkan halaman wajib ganti password, tampilan pemilihan pengiriman, tombol Bayar dengan Saldo dan riwayat pembayaran. Reuse komponen form/modal yang ada.
 - Sesuaikan resource backend, `resources/js/types/admin.ts`, dan tipe customer yang relevan agar nullable serta status baru konsisten. Cegah double submit di UI tanpa menjadikannya satu-satunya pengaman.
 - Filter kode PO dan ETA order membaca snapshot item. Master yang diedit kemudian tidak boleh mengubah hasil pencarian riwayat import. ETA daftar tetap bulan/tahun dan memakai estimasi item terdekat sesuai pola yang sudah diminta.
 - Pertahankan tampilan responsif, label wajib, placeholder yang membantu, pesan validasi, navigasi keyboard, dan akses modal.
 
 ### 10.5 Titik integrasi yang wajib diaudit
 
-`app/Services/Admin/OrderStatusService.php` dan `app/Services/Customer/Dashboard/OrderCancellationService.php` perlu membedakan wallet dari transfer serta stok yang benar-benar pernah dikurangi. Pembatalan pesanan import tidak boleh membuat restock fiktif atau memanggil refund wallet untuk pembayaran transfer.
+`app/Services/Admin/OrderStatusService.php` dan `app/Services/Customer/Dashboard/OrderCancellationService.php` mempertahankan batasan pembatalan pesanan impor yang berlaku. Import dan pelunasan tidak mengubah stok.
 
-Audit pula perubahan ongkir admin, status pembayaran manual, booking shipment, pemenuhan preorder, daftar dashboard, dan laporan penjualan. Lunas secara historis atau melalui transfer tidak boleh membuat layanan yang mengharapkan debit wallet gagal. Status historis tidak boleh otomatis memesan shipment atau mengarang nomor resi.
+Audit pula perubahan ongkir admin, status pembayaran manual, booking shipment, pemenuhan preorder, daftar dashboard, dan laporan penjualan. Arsip lunas secara historis dan tagihan nol dapat tercatat lunas tanpa debit wallet. Status historis tidak boleh otomatis memesan shipment atau mengarang nomor resi.
 
 ## 11. Keamanan dan Konsistensi
 
 - Validasi file berdasarkan konten dan ekstensi yang diizinkan; batasi ukuran dan baris menggunakan pola import existing. Jangan menjalankan macro, formula, atau URL yang berasal dari Excel.
 - Pisahkan draf per admin dan sesi; gunakan lock dan masa kedaluwarsa. Jangan memasukkan email, alamat lengkap, password, atau bukti transfer ke log umum.
-- Validasi MIME dan ukuran bukti, gunakan nama file yang dibuat server, dan batasi akses pemilik/admin. Kebijakan retensi bukti dan file import perlu ditetapkan.
-- Terapkan authorization pada semua aksi server, termasuk unduh bukti dan pencarian tarif. ID order atau draf yang diketahui bukan izin akses.
-- Commit dan approval memakai transaksi, row lock, constraint unik, dan validasi ulang. Bersihkan file yatim hanya jika terbukti milik operasi gagal tersebut.
+- Terapkan authorization pada semua aksi server, termasuk pelunasan, penyesuaian saldo, dan pencarian tarif. ID order atau draf yang diketahui bukan izin akses.
+- Commit dan pembayaran memakai transaksi, row lock, constraint unik, dan validasi ulang. Bersihkan file yatim hanya jika terbukti milik operasi gagal tersebut.
 - Gunakan kembali dependency dan pola proyek. Tidak ada payment gateway, integrasi bank otomatis, atau dependency baru yang diwajibkan fitur ini.
 
 ## 12. Skenario Pengujian dan Kriteria Penerimaan
@@ -293,10 +285,10 @@ Audit pula perubahan ongkir admin, status pembayaran manual, booking shipment, p
 | Akun             | Email existing digunakan kembali tanpa reset; akun baru ter-hash dan wajib ganti password; endpoint order terblokir sebelum penggantian.       |
 | Stok             | Import, pelunasan, dan pembatalan import tidak menciptakan stok keluar/masuk tanpa transaksi stok asal.                                        |
 | Ongkir           | Satu order memakai berat gabungan snapshot; cart tidak memengaruhi tarif; belum dipilih bukan gratis; tarif browser palsu ditolak.             |
-| Pembayaran       | Pelunasan parsial ditolak; pending/rejected tidak menambah paid; approval tepat sekali; bukti tidak dapat diakses customer lain.               |
-| Konsistensi      | Perubahan tagihan saat pending ditolak; bukti approved tidak dapat dihapus untuk menghilangkan pembayaran.                                     |
+| Pembayaran | Saldo cukup menghasilkan satu debit, saldo kurang atau tarif berubah tidak didebit, tagihan nol lunas otomatis. |
+| Konsistensi | Impor ulang dan pelunasan ulang tidak menggandakan transaksi. Kredit dan debit admin tercatat dengan alasan dan saldo. |
 | Regresi          | Checkout website tetap memotong wallet/stok sebagaimana semula, menjaga voucher, batas kode PO, dan refund berbasis ledger.                    |
-| UI               | Review, modal koreksi, detail pesanan, unggah bukti, dan approval dapat dipakai pada desktop/mobile dengan keyboard.                           |
+| UI | Review impor, pemilihan pengiriman, pelunasan, dan penyesuaian saldo dapat dipakai dengan keyboard. |
 
 Pengujian memakai database terisolasi dan mock tarif/pengiriman. Tidak mengirim pembayaran, email massal, atau booking nyata. Jalankan test terfokus, typecheck, lint/static analysis, build terisolasi, dan pemeriksaan browser sebelum menyatakan implementasi selesai. Kegagalan bawaan codebase dilaporkan terpisah, bukan diperbaiki di luar scope.
 
@@ -307,9 +299,9 @@ Bagian ini bukan persetujuan bisnis. Keputusan berikut perlu dikunci sebelum men
 1. Kolom berat final: hanya `berat perbuku (gram)`, tanpa fallback kolom lama.
 2. Format input ETA serta pemetaan `status pesanan`, termasuk order historis yang sudah terkirim, selesai, atau batal. Tanggal Excel dan teks ambigu tidak boleh ditebak.
 3. Stok awal, harga katalog, dan status publikasi master baru. Rekomendasi aman adalah tidak menambah stok atau mempublikasikan buku sebelum data katalog dinyatakan layak.
-4. Kelebihan pembayaran historis serta kasus tagihan nol setelah ongkir dipilih; jangan menciptakan kredit wallet atau transfer nol otomatis.
-5. Pembatalan dan refund transfer/historis: pihak yang berwenang, kanal pengembalian, pencatatan, dan dampak status. Sampai diputuskan, jangan mengaktifkan refund otomatis untuk sumber tersebut.
-6. Sumber rekening tujuan, aturan file bukti/retensinya, serta cara menyampaikan akses awal customer. Gunakan konfigurasi yang sudah tersedia jika mencukupi; jangan mengarang rekening atau mengirim kredensial massal.
+4. Kelebihan pembayaran historis memerlukan koreksi data sumber.
+5. Pembatalan dan refund pembayaran historis: pihak yang berwenang, kanal pengembalian, pencatatan, dan dampak status. Sampai diputuskan, jangan mengaktifkan refund otomatis untuk sumber tersebut.
+6. Cara menyampaikan akses awal customer. Jangan mengirim kredensial massal tanpa rancangan yang disetujui.
 
 ## 14. Urutan Implementasi dan Rollout
 
@@ -317,10 +309,10 @@ Bagian ini bukan persetujuan bisnis. Keputusan berikut perlu dikunci sebelum men
 2. Tambahkan migration kompatibel, penanda asal, snapshot yang kurang, data pembayaran, serta kontrak resource/tipe. Pertahankan perilaku default pesanan website.
 3. Implementasikan pembacaan Excel, draf, koreksi, grouping, validasi, deduplikasi master, commit transaksional, dan halaman hasil import.
 4. Tambahkan pembuatan customer dan kewajiban ganti password, lalu uji akses akun baru maupun lama.
-5. Implementasikan tarif dari snapshot order, pemilihan pengiriman, pelunasan transfer, bukti privat, serta approval/rejection yang idempoten.
+5. Implementasikan tarif dari snapshot order, pemilihan pengiriman, pelunasan wallet yang idempoten dan penyesuaian saldo admin.
 6. Sesuaikan detail/daftar order, filter PO/ETA, status, pembatalan/inventory/refund guard, dan pemenuhan pesanan tanpa mengubah checkout wallet.
 7. Jalankan seluruh kriteria penerimaan, dokumentasikan hasil dan celah validasi, lalu lakukan deployment melalui migration normal setelah backup dan pemeriksaan kompatibilitas.
 
-Template distribusi nantinya disediakan di codebase untuk diunduh admin, dengan contoh dan petunjuk. `template-order.xlsx` milik pengguna tetap menjadi acuan input; dokumen ini tidak mengubah workbook tersebut. Pantau kegagalan import, konflik, pengajuan pending, dan approval dengan identitas audit non-sensitif, bukan isi lengkap data pribadi.
+Template distribusi nantinya disediakan di codebase untuk diunduh admin, dengan contoh dan petunjuk. `template-order.xlsx` milik pengguna tetap menjadi acuan input; dokumen ini tidak mengubah workbook tersebut. Pantau kegagalan import, konflik, kegagalan pelunasan, dan penyesuaian saldo dengan identitas audit non-sensitif, bukan isi lengkap data pribadi.
 
-Fitur dianggap siap setelah alur admin sampai customer terbukti, data historis tidak berubah akibat perubahan master, import tidak mengganggu stok, pembayaran tidak dihitung ganda, dan checkout wallet lama tetap lulus regresi. Dokumen ini sendiri hanya menambahkan spesifikasi; tidak menjalankan migration ataupun mengaktifkan fitur.
+Fitur dianggap siap setelah alur admin sampai customer terbukti, data historis tidak berubah akibat perubahan master, import tidak mengganggu stok, pembayaran tidak dihitung ganda, dan checkout wallet lama tetap lulus regresi.

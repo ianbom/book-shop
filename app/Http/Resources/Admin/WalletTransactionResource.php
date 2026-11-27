@@ -21,6 +21,7 @@ class WalletTransactionResource extends JsonResource
             ]),
             'order_code' => $this->whenLoaded('order', fn () => $this->order?->order_code),
             'topup_code' => $this->whenLoaded('topup', fn () => $this->topup?->topup_code),
+            'creator_name' => $this->whenLoaded('creator', fn () => $this->creator?->name),
             'type' => (string) $this->getRawOriginal('type'),
             'direction' => (string) $this->getRawOriginal('direction'),
             'amount' => $this->amount,

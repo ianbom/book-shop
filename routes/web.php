@@ -9,7 +9,6 @@ use App\Http\Controllers\Admin\DashboardController;
 use App\Http\Controllers\Admin\InventoryController;
 use App\Http\Controllers\Admin\OrderController;
 use App\Http\Controllers\Admin\OrderImportController;
-use App\Http\Controllers\Admin\OrderPaymentReviewController;
 use App\Http\Controllers\Admin\PreOrderCodeController;
 use App\Http\Controllers\Admin\ProfileController as AdminProfileController;
 use App\Http\Controllers\Admin\ShipmentController;
@@ -30,7 +29,6 @@ use App\Http\Controllers\Customer\Dashboard\WalletController as CustomerDashboar
 use App\Http\Controllers\Customer\Dashboard\WalletTopupController as CustomerDashboardWalletTopupController;
 use App\Http\Controllers\Customer\HomeController;
 use App\Http\Controllers\Customer\OrderTrackingController;
-use App\Http\Controllers\OrderPaymentProofController;
 use App\Http\Middleware\EnsureAdminRole;
 use App\Http\Middleware\EnsureCustomerRole;
 use Illuminate\Support\Facades\Route;
@@ -45,7 +43,6 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::patch('cart/items/{cartItem}', [CartItemController::class, 'update'])->middleware(EnsureCustomerRole::class)->name('cart.items.update');
     Route::delete('cart/items/{cartItem}', [CartItemController::class, 'destroy'])->middleware(EnsureCustomerRole::class)->name('cart.items.destroy');
     Route::redirect('dashboard', '/admin')->name('dashboard');
-    Route::get('order-payments/{submission}/proof', OrderPaymentProofController::class)->name('order-payments.proof');
 
     Route::prefix('customer/dashboard')->as('customer.dashboard.')->middleware(EnsureCustomerRole::class)->group(function () {
         Route::get('profile', CustomerDashboardProfileController::class)->name('profile');
@@ -62,7 +59,7 @@ Route::middleware(['auth', 'verified'])->group(function () {
         Route::get('orders/{order}', [CustomerDashboardOrderController::class, 'show'])->name('orders.show');
         Route::get('orders/{order}/settlement/rates', [OrderSettlementController::class, 'rates'])->middleware('throttle:20,1')->name('orders.settlement.rates');
         Route::post('orders/{order}/settlement/shipping', [OrderSettlementController::class, 'shipping'])->middleware('throttle:20,1')->name('orders.settlement.shipping');
-        Route::post('orders/{order}/settlement/submissions', [OrderSettlementController::class, 'store'])->middleware('throttle:10,1')->name('orders.settlement.submissions');
+        Route::post('orders/{order}/settlement/payment', [OrderSettlementController::class, 'pay'])->middleware('throttle:10,1')->name('orders.settlement.payment');
         Route::get('wallets', CustomerDashboardWalletController::class)->name('wallets.index');
         Route::post('wallets/top-ups', CustomerDashboardWalletTopupController::class)->name('wallets.topups.store');
         Route::get('wallets/top-ups/{walletTopup}/proof', [CustomerDashboardWalletTopupController::class, 'proof'])->name('wallets.topups.proof');
@@ -110,6 +107,7 @@ Route::middleware(['auth', 'verified'])->group(function () {
         Route::get('orders', [OrderController::class, 'index'])->name('orders.index');
         Route::get('customers', [CustomerController::class, 'index'])->name('customers.index');
         Route::get('customers/{customer}', [CustomerController::class, 'show'])->name('customers.show');
+        Route::patch('customers/{customer}/wallet', [CustomerController::class, 'adjustWallet'])->name('customers.wallet.adjust');
         Route::get('shipments', [ShipmentController::class, 'index'])->name('shipments.index');
         Route::get('top-ups', [WalletTopupController::class, 'index'])->name('top-ups.index');
         Route::get('top-ups/{walletTopup}/proof', [WalletTopupController::class, 'proof'])->name('top-ups.proof');
@@ -123,7 +121,6 @@ Route::middleware(['auth', 'verified'])->group(function () {
         Route::patch('orders/{order}/shipments/{shipment}/status', [ShipmentController::class, 'updateStatus'])->name('orders.shipments.status');
         Route::post('orders/{order}/shipments/{shipment}/sync', [ShipmentController::class, 'sync'])->middleware('throttle:10,1')->name('orders.shipments.sync');
         Route::patch('orders/{order}/shipping-cost', [OrderController::class, 'updateShippingCost'])->name('orders.shipping-cost');
-        Route::patch('order-payments/{submission}', OrderPaymentReviewController::class)->middleware('throttle:30,1')->name('order-payments.review');
 
         Route::get('inventory', [InventoryController::class, 'index'])->name('inventory.index');
         Route::post('inventory/adjustments', [InventoryController::class, 'store'])->name('inventory.adjustments.store');

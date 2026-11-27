@@ -44,7 +44,6 @@ type DashboardProps = {
         orders_to_process: number;
         pending_orders: number;
         awaiting_settlement: number;
-        pending_payment_reviews: number;
         pending_topups: number;
         pending_shipments: number;
         risky_stock: number;
@@ -57,7 +56,7 @@ type DashboardProps = {
         shipping_spend: string;
         voucher_discounts: string;
         imported_historical_paid: string;
-        approved_order_transfers: string;
+        imported_wallet_paid: string;
     };
     trend: { days: Day[]; total: number; previous_total: number };
     statusCounts: { status: OrderStatus; count: number }[];
@@ -311,14 +310,13 @@ export default function Dashboard({
                         </div>
                         <div className="border-border border-l-2 pl-3">
                             <dt className="text-muted-foreground text-xs">
-                                Transfer baru disetujui
+                                Pelunasan dari saldo
                             </dt>
                             <dd className="text-foreground mt-1 text-lg font-bold tabular-nums">
-                                {exactRupiah(finance.approved_order_transfers)}
+                                {exactRupiah(finance.imported_wallet_paid)}
                             </dd>
                             <p className="text-muted-foreground mt-1 text-xs">
-                                Hanya bukti approved; pending dan ditolak belum
-                                menjadi pembayaran.
+                                Saldo yang dipakai untuk melunasi pesanan impor.
                             </p>
                         </div>
                     </dl>
@@ -566,16 +564,6 @@ export default function Dashboard({
                                 <dd className="text-foreground text-lg font-bold tabular-nums">
                                     {formatCount(
                                         operational.awaiting_settlement,
-                                    )}
-                                </dd>
-                            </div>
-                            <div className="flex items-center justify-between gap-3 py-3">
-                                <dt className="text-sm">
-                                    Import menunggu review transfer
-                                </dt>
-                                <dd className="text-foreground text-lg font-bold tabular-nums">
-                                    {formatCount(
-                                        operational.pending_payment_reviews,
                                     )}
                                 </dd>
                             </div>

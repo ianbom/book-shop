@@ -16,7 +16,7 @@ class WalletTransactionListService
      */
     public function paginate(array $filters): LengthAwarePaginator
     {
-        $query = WalletTransaction::query()->with(['wallet.user', 'order', 'topup']);
+        $query = WalletTransaction::query()->with(['wallet.user', 'order', 'topup', 'creator:id,name']);
         $search = trim((string) ($filters['search'] ?? ''));
 
         if ($search !== '') {

@@ -4,23 +4,21 @@ namespace App\Services\Customer;
 
 use App\Enums\OrderStatus;
 use App\Enums\PaymentStatus;
+use App\Enums\WalletTransactionDirection;
+use App\Enums\WalletTransactionType;
 use App\Http\Requests\Customer\SaveAddressRequest;
 use App\Models\Order;
-use App\Models\OrderPaymentSubmission;
 use App\Models\OrderShippingAddress;
 use App\Models\StoreSetting;
 use App\Models\User;
 use App\Models\UserAddress;
+use App\Models\Wallet;
 use App\Support\OrderImportMoney as Money;
-use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
-use RuntimeException;
-use Throwable;
 
 class OrderSettlementService
 {
@@ -28,29 +26,27 @@ class OrderSettlementService
 
     public function __construct(private readonly BiteshipRates $rates) {}
 
-    /** @return array{subtotal: string, historical_dp: string, historical_paid: string, approved_paid: string, outstanding_books: string, shipping_cost: string, total: string, outstanding: string, weight: int, shipping_selected: bool, books_paid: bool} */
+    /** @return array{subtotal: string, historical_dp: string, historical_paid: string, wallet_paid: string, outstanding_books: string, shipping_cost: string, total: string, outstanding: string, weight: int, shipping_selected: bool, books_paid: bool} */
     public function summary(Order $order): array
     {
-        $subtotal = $dp = $paid = $approved = $weight = 0;
+        $subtotal = $dp = $paid = $weight = 0;
         foreach ($order->items()->get() as $item) {
             $subtotal = Money::add($subtotal, Money::cents($item->subtotal));
             $dp = Money::add($dp, Money::cents($item->historical_dp));
             $paid = Money::add($paid, Money::cents($item->historical_paid));
             $weight += $item->weight * $item->quantity;
         }
-        foreach ($order->paymentSubmissions()->where('status', 'approved')->get() as $submission) {
-            $approved = Money::add($approved, Money::cents($submission->amount));
-        }
+        $walletPaid = Money::cents($order->wallet_amount);
         $shipping = Money::cents($order->shipping_cost);
         $total = Money::add($subtotal, $shipping);
-        $received = Money::add($paid, $approved);
+        $received = Money::add($paid, $walletPaid);
         if ($paid > $subtotal || $received > $total) {
             $this->invalid('Tagihan tidak konsisten. Hubungi admin.');
         }
 
         return [
             'subtotal' => Money::decimal($subtotal), 'historical_dp' => Money::decimal($dp),
-            'historical_paid' => Money::decimal($paid), 'approved_paid' => Money::decimal($approved),
+            'historical_paid' => Money::decimal($paid), 'wallet_paid' => Money::decimal($walletPaid),
             'outstanding_books' => Money::decimal(max(0, $subtotal - $received)),
             'shipping_cost' => Money::decimal($shipping), 'total' => Money::decimal($total),
             'outstanding' => Money::decimal($total - $received), 'weight' => $weight,
@@ -64,7 +60,6 @@ class OrderSettlementService
     {
         $order = Order::query()->findOrFail($order->id);
         $this->mutable($order);
-        $this->shippingAvailable($order);
         $address = UserAddress::query()->where('user_id', $order->user_id)->findOrFail($address->id);
         $setting = StoreSetting::query()->firstOrFail();
 
@@ -76,7 +71,6 @@ class OrderSettlementService
     {
         $order = $this->owned($order, $user);
         $this->mutable($order);
-        $this->shippingAvailable($order);
         Validator::make($data, [
             'address_id' => ['required', 'integer'], 'courier_company' => ['required', 'string', 'max:100'],
             'courier_type' => ['required', 'string', 'max:100'], 'shipping_cost' => ['required', 'string'],
@@ -90,10 +84,6 @@ class OrderSettlementService
         DB::transaction(function () use ($order, $user, $data, $context, $rate): void {
             $order = $this->owned($order, $user, lock: true);
             $this->mutable($order);
-            $this->shippingAvailable($order);
-            if (Order::query()->whereKey($order->id)->whereNull('shipping_selected_at')->update(['shipping_selected_at' => now()]) !== 1) {
-                $this->invalid('Pengiriman sudah dipilih. Muat ulang halaman.');
-            }
             $address = $user->addresses()->lockForUpdate()->whereKey($data['address_id'])->firstOrFail();
             $setting = StoreSetting::query()->lockForUpdate()->firstOrFail();
             if ($context !== $this->selectionContext($order, $address, $setting)) {
@@ -115,77 +105,71 @@ class OrderSettlementService
             }
             $shipment->statusHistories()->create(['status' => 'pending', 'description' => 'Pengiriman dipilih customer; belum dibooking.', 'occurred_at' => now()]);
             $summary = $this->summary($order);
-            $order->update(['address_id' => $address->id, 'shipping_cost' => $rate['price'], 'total' => Money::decimal(Money::add(Money::cents($summary['subtotal']), Money::cents($rate['price'])))]);
+            $order->update(['address_id' => $address->id, 'shipping_cost' => $rate['price'], 'shipping_selected_at' => now(), 'total' => Money::decimal(Money::add(Money::cents($summary['subtotal']), Money::cents($rate['price'])))]);
+            if ($this->summary($order)['outstanding'] === '0.00') {
+                $order->update(['payment_status' => PaymentStatus::Paid]);
+            }
         }, 3);
     }
 
-    /** @param array<string, mixed> $data */
-    public function submit(Order $order, User $user, array $data, UploadedFile $proof): OrderPaymentSubmission
+    public function pay(Order $order, User $user, string $amount): void
     {
         $order = $this->owned($order, $user);
-        Validator::make([...$data, 'proof' => $proof], [
-            'submission_key' => ['required', 'uuid'], 'amount' => ['required', 'string'],
-            'bank_account_index' => ['required', 'integer', 'min:0'],
-            'proof' => ['required', 'file', 'mimes:jpg,jpeg,png,pdf', 'extensions:jpg,jpeg,png,pdf', 'max:5120'],
-        ])->validate();
-        $amount = Money::decimal(Money::cents($data['amount']));
-        $proofHash = hash_file('sha256', $proof->getRealPath());
-        if ($proofHash === false) {
-            throw new RuntimeException('Bukti transfer gagal dibaca.');
-        }
-        if ($existing = $order->paymentSubmissions()->where('submission_key', $data['submission_key'])->first()) {
-            return $this->retry($existing, $user, $amount, $proofHash, (int) $data['bank_account_index']);
+        $amount = Money::decimal(Money::cents($amount));
+        if ($order->isImported() && ! $order->isArchivedImport() && $order->payment_status === PaymentStatus::Paid
+            && $order->wallet_amount === $amount && $this->summary($order)['outstanding'] === '0.00') {
+            return;
         }
         $this->mutable($order);
-        if (! $order->shipping_selected_at || $this->summary($order)['outstanding'] !== $amount || Money::cents($amount) === 0) {
-            $this->invalid('Pilih pengiriman dan bayar seluruh sisa tagihan positif. Jika sisa nol, hubungi admin.');
+        if (! $order->shipping_selected_at || $amount === '0.00' || $this->summary($order)['outstanding'] !== $amount) {
+            $this->invalid('Pilih pengiriman dan bayar seluruh sisa tagihan.');
         }
-        $address = $order->shippingAddress()->firstOrFail();
         $setting = StoreSetting::query()->firstOrFail();
         $shipment = $order->shipments()->sole();
-        $payload = $this->payload($order, $address, $setting);
+        $payload = $this->payload($order, $order->shippingAddress()->firstOrFail(), $setting);
         if (($shipment->rate_response['_settlement_payload_hash'] ?? null) !== $this->hash($payload)) {
-            $this->invalid('Tarif atau alamat berubah. Hubungi admin.');
+            $this->invalid('Tarif atau alamat berubah. Pilih ulang pengiriman.');
         }
-        $bank = $this->bank($setting, (int) $data['bank_account_index']);
         $fingerprint = $this->fingerprint($order);
         $settingHash = $this->hash($setting->getAttributes());
-        $this->verifiedRate($payload, ['courier_company' => $shipment->courier_company, 'courier_type' => $shipment->courier_type, 'shipping_cost' => $order->shipping_cost], locked: true);
-        $path = null;
-        try {
-            return DB::transaction(function () use ($order, $user, $data, $amount, $proof, $proofHash, $bank, $fingerprint, $settingHash, &$path): OrderPaymentSubmission {
-                $order = $this->owned($order, $user, lock: true);
-                if ($existing = $order->paymentSubmissions()->where('submission_key', $data['submission_key'])->first()) {
-                    return $this->retry($existing, $user, $amount, $proofHash, (int) $data['bank_account_index']);
-                }
-                $this->mutable($order);
-                $setting = StoreSetting::query()->lockForUpdate()->firstOrFail();
-                $shipment = $order->shipments()->sole();
-                $payload = $this->payload($order, $order->shippingAddress()->firstOrFail(), $setting);
-                if (($shipment->rate_response['_settlement_payload_hash'] ?? null) !== $this->hash($payload)
-                    || $fingerprint !== $this->fingerprint($order) || $settingHash !== $this->hash($setting->getAttributes()) || $this->summary($order)['outstanding'] !== $amount) {
-                    $this->invalid('Tagihan berubah. Periksa ulang sebelum mengunggah.');
-                }
-                $path = $proof->storeAs('order-payments', Str::uuid().'.'.$proof->extension(), 'local');
-                if ($path === false) {
-                    throw new RuntimeException('Bukti transfer gagal disimpan.');
-                }
+        $this->verifiedRate($payload, ['courier_company' => $shipment->courier_company, 'courier_type' => $shipment->courier_type, 'shipping_cost' => $order->shipping_cost]);
 
-                return $order->paymentSubmissions()->create([
-                    'uploaded_by' => $user->id, 'submission_key' => $data['submission_key'], 'amount' => $amount,
-                    'proof_path' => $path, 'proof_sha256' => $proofHash, 'status' => 'pending', 'pending_slot' => 1,
-                    'bank_account_snapshot' => [...$bank, 'index' => (int) $data['bank_account_index']], 'billing_fingerprint' => $fingerprint,
-                ]);
-            });
-        } catch (Throwable $exception) {
-            if (is_string($path) && ! OrderPaymentSubmission::query()->where('proof_path', $path)->exists()) {
-                Storage::disk('local')->delete($path);
+        DB::transaction(function () use ($order, $user, $amount, $fingerprint, $settingHash): void {
+            User::query()->whereKey($user->id)->lockForUpdate()->firstOrFail();
+            $wallet = Wallet::query()->where('user_id', $user->id)->lockForUpdate()->first();
+            $order = $this->owned($order, $user, lock: true);
+            if ($order->payment_status === PaymentStatus::Paid && $order->wallet_amount === $amount
+                && $this->summary($order)['outstanding'] === '0.00') {
+                return;
             }
-            throw $exception;
-        }
+            $this->mutable($order);
+            $setting = StoreSetting::query()->lockForUpdate()->firstOrFail();
+            $shipments = $order->shipments()->lockForUpdate()->get();
+            if ($shipments->count() !== 1 || $shipments->first()->status->value !== 'pending' || $shipments->first()->biteship_order_id !== null
+                || $fingerprint !== $this->fingerprint($order) || $settingHash !== $this->hash($setting->getAttributes())
+                || $this->summary($order)['outstanding'] !== $amount) {
+                $this->invalid('Tagihan atau pengiriman berubah. Periksa ulang sebelum membayar.');
+            }
+            $before = Money::cents($wallet->balance ?? '0.00');
+            $debit = Money::cents($amount);
+            if (! $wallet || $before < $debit) {
+                throw ValidationException::withMessages(['wallet_balance' => 'Saldo tidak mencukupi. Isi ulang saldo sebelum membayar.']);
+            }
+            $after = Money::decimal($before - $debit);
+            $wallet->update(['balance' => $after]);
+            $wallet->transactions()->create([
+                'order_id' => $order->id, 'created_by' => $user->id,
+                'type' => WalletTransactionType::OrderPayment, 'direction' => WalletTransactionDirection::Debit,
+                'amount' => $amount, 'balance_before' => Money::decimal($before), 'balance_after' => $after,
+            ]);
+            $order->update(['wallet_amount' => $amount, 'payment_status' => PaymentStatus::Paid]);
+            $order->statusHistories()->create([
+                'status' => $order->status, 'changed_by' => $user->id, 'note' => 'Pelunasan pesanan melalui wallet.',
+            ]);
+        }, 3);
     }
 
-    public function fingerprint(Order $order): string
+    private function fingerprint(Order $order): string
     {
         return $this->hash([
             Arr::only($order->getAttributes(), ['id', 'source', 'subtotal', 'shipping_cost', 'total', 'shipping_selected_at']),
@@ -198,8 +182,8 @@ class OrderSettlementService
     public function assertFulfillable(Order $order): void
     {
         if ($order->isImported() && ($order->isArchivedImport() || ! $order->shipping_selected_at || $order->payment_status !== PaymentStatus::Paid
-            || ! $order->paymentSubmissions()->where('status', 'approved')->exists() || $this->summary($order)['outstanding'] !== '0.00')) {
-            $this->invalid('Pesanan import belum memiliki pengiriman dan pelunasan yang disetujui.');
+            || $this->summary($order)['outstanding'] !== '0.00')) {
+            $this->invalid('Pesanan import belum memiliki pengiriman dan pelunasan wallet.');
         }
     }
 
@@ -213,15 +197,8 @@ class OrderSettlementService
     private function mutable(Order $order): void
     {
         if (! $order->isImported() || $order->isArchivedImport() || ! in_array($order->status, [OrderStatus::Pending, OrderStatus::WaitingPreorder, OrderStatus::Processing, OrderStatus::Packing], true)
-            || $order->payment_status === PaymentStatus::Paid || $order->paymentSubmissions()->whereIn('status', ['pending', 'approved'])->exists()) {
-            $this->invalid('Pesanan tidak dapat diubah atau sedang menunggu pemeriksaan pembayaran.');
-        }
-    }
-
-    private function shippingAvailable(Order $order): void
-    {
-        if ($order->shipping_selected_at !== null) {
-            $this->invalid('Pengiriman sudah dipilih. Muat ulang halaman.');
+            || $order->payment_status === PaymentStatus::Paid) {
+            $this->invalid('Pesanan tidak dapat diubah atau sudah dibayar.');
         }
     }
 
@@ -255,32 +232,14 @@ class OrderSettlementService
      * @param  array<string, mixed>  $data
      * @return array<string, mixed>
      */
-    private function verifiedRate(array $payload, array $data, bool $locked = false): array
+    private function verifiedRate(array $payload, array $data): array
     {
         $rate = collect($this->rates->get($payload, exact: true))->first(fn ($rate) => $rate['courier_company'] === $data['courier_company'] && $rate['courier_type'] === $data['courier_type']);
         if (! $rate || Money::cents($rate['price']) !== Money::cents($data['shipping_cost'])) {
-            $this->invalid($locked ? 'Tarif berubah atau layanan tidak tersedia. Hubungi admin.' : 'Tarif berubah atau layanan tidak tersedia. Pilih ulang pengiriman.');
+            $this->invalid('Tarif berubah atau layanan tidak tersedia. Pilih ulang pengiriman.');
         }
 
         return $rate;
-    }
-
-    /** @return array<string, mixed> */
-    private function bank(StoreSetting $setting, int $index): array
-    {
-        $bank = $setting->bank_accounts[$index] ?? [];
-        Validator::make($bank, ['bank_name' => ['required', 'string', 'max:100'], 'account_holder' => ['required', 'string', 'max:150'], 'account_number' => ['required', 'string', 'regex:/^[0-9]{6,34}$/']])->validate();
-
-        return Arr::only($bank, ['bank_name', 'account_holder', 'account_number']);
-    }
-
-    private function retry(OrderPaymentSubmission $submission, User $user, string $amount, string $proofHash, int $index): OrderPaymentSubmission
-    {
-        if ($submission->uploaded_by !== $user->id || $submission->amount !== $amount || $submission->proof_sha256 !== $proofHash || ($submission->bank_account_snapshot['index'] ?? null) !== $index) {
-            $this->invalid('Kunci pengajuan telah dipakai untuk data berbeda.');
-        }
-
-        return $submission;
     }
 
     /** @param array<array-key, mixed> $value */

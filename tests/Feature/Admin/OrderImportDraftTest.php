@@ -22,9 +22,163 @@ use Tests\TestCase;
 
 uses(TestCase::class, RefreshDatabase::class);
 
+it('accepts the old template without a legacy balance column', function () {
+    $row = legacyRow();
+    unset($row['legacy_balance']);
+    $path = legacyWorkbook([$row], array_slice(OrderImportService::HEADERS, 0, -1));
+    try {
+        $state = app(OrderImportService::class)->read($path);
+        expect($state['groups'][0]['errors'])->toBe([])
+            ->and($state['groups'][0]['legacy_balance_status'])->toBe('none');
+    } finally {
+        unlink($path);
+    }
+});
+
+it('credits legacy balance once per normalized email across rows groups drafts and retries', function () {
+    $admin = User::factory()->create(['role' => 'admin']);
+    $customer = User::factory()->create(['email' => 'CUSTOMER@example.com']);
+    $wallet = $customer->wallet()->create(['balance' => '10.01']);
+    $service = app(OrderImportService::class);
+    $path = legacyWorkbook([
+        legacyRow(['email' => ' CUSTOMER@EXAMPLE.COM ', 'legacy_balance' => '25.10']),
+        legacyRow(['legacy_balance' => '25.1']),
+        legacyRow(['order_code' => 'LAWAS-002', 'legacy_balance' => '25.10']),
+    ]);
+    try {
+        $state = $service->read($path);
+        expect($wallet->fresh()->balance)->toBe('10.01');
+        foreach ($state['groups'] as $group) {
+            expect($service->commitGroup($state, $group['id'], $admin)['status'])->toBe('saved');
+        }
+        $service->commitGroup($state, $state['groups'][0]['id'], $admin);
+        $preview = $service->preview($state);
+        expect(array_column($preview['groups'], 'legacy_balance_status'))->toBe(['credited', 'skipped']);
+        $fresh = $service->read($path);
+        foreach ($fresh['rows'] as &$row) {
+            $row['data']['order_code'] .= '-NEW';
+        }
+        unset($row);
+        $fresh = $service->preview($fresh);
+        foreach ($fresh['groups'] as $group) {
+            expect($service->commitGroup($fresh, $group['id'], $admin)['status'])->toBe('saved');
+        }
+        expect($wallet->fresh()->balance)->toBe('35.11');
+        $this->assertDatabaseCount('wallet_transactions', 1);
+        $this->assertDatabaseHas('wallet_transactions', ['legacy_import_key' => hash('sha256', 'customer@example.com'), 'type' => 'legacy_import_credit', 'direction' => 'credit', 'amount' => '25.10', 'balance_before' => '10.01', 'balance_after' => '35.11', 'created_by' => $admin->id]);
+    } finally {
+        unlink($path);
+    }
+});
+
+it('blocks conflicting positive balances for every related group', function () {
+    $path = legacyWorkbook([
+        legacyRow(['legacy_balance' => '10']),
+        legacyRow(['order_code' => 'OTHER', 'legacy_balance' => '20']),
+        legacyRow(['order_code' => 'BLANK']),
+    ]);
+    try {
+        $service = app(OrderImportService::class);
+        $state = $service->read($path);
+        $admin = User::factory()->create(['role' => 'admin']);
+        foreach ($state['groups'] as $group) {
+            expect($group['legacy_balance_status'])->toBe('conflict')
+                ->and($service->commitGroup($state, $group['id'], $admin)['status'])->toBe('invalid');
+        }
+        $this->assertDatabaseCount('orders', 0);
+        $this->assertDatabaseCount('wallet_transactions', 0);
+    } finally {
+        unlink($path);
+    }
+});
+
+it('blocks malformed legacy balances without creating an order or wallet', function (string $amount) {
+    $path = legacyWorkbook([legacyRow(['legacy_balance' => $amount])]);
+    try {
+        $service = app(OrderImportService::class);
+        $state = $service->read($path);
+        expect($state['rows'][0]['errors'])->toHaveKey('legacy_balance')
+            ->and($service->commitGroup($state, $state['groups'][0]['id'], User::factory()->create(['role' => 'admin']))['status'])->toBe('invalid');
+        $this->assertDatabaseCount('orders', 0);
+        $this->assertDatabaseCount('wallets', 0);
+    } finally {
+        unlink($path);
+    }
+})->with(['-1', 'abc', '1,000', '1.001', '10000000000000']);
+
+it('credits only the first valid group containing a positive balance and rejects later changed amounts', function () {
+    $path = legacyWorkbook([
+        legacyRow(['order_code' => 'BAD', 'title' => 'Atlas', 'weight' => '0', 'legacy_balance' => '10']),
+        legacyRow(['order_code' => 'ZERO', 'legacy_balance' => '0']),
+        legacyRow(['order_code' => 'GOOD', 'legacy_balance' => '10']),
+    ]);
+    try {
+        $service = app(OrderImportService::class);
+        $admin = User::factory()->create(['role' => 'admin']);
+        $state = $service->read($path);
+        expect($service->commitGroup($state, $state['groups'][0]['id'], $admin)['status'])->toBe('invalid');
+        expect($service->commitGroup($state, $state['groups'][1]['id'], $admin)['status'])->toBe('saved');
+        $this->assertDatabaseCount('wallets', 0);
+        expect($service->commitGroup($state, $state['groups'][2]['id'], $admin)['status'])->toBe('saved');
+        $this->assertDatabaseHas('wallets', ['balance' => '10.00']);
+        $fresh = $service->read($path);
+        $fresh['rows'] = [$fresh['rows'][2]];
+        $fresh['rows'][0]['data']['order_code'] = 'CHANGED';
+        $fresh['rows'][0]['data']['legacy_balance'] = '20';
+        $fresh = $service->preview($fresh);
+        expect($fresh['groups'][0]['legacy_balance_status'])->toBe('conflict')
+            ->and($service->commitGroup($fresh, $fresh['groups'][0]['id'], $admin)['status'])->toBe('invalid');
+        $this->assertDatabaseCount('wallet_transactions', 1);
+    } finally {
+        unlink($path);
+    }
+});
+
+it('blocks wallet overflow in preview and preserves existing balance', function () {
+    $customer = User::factory()->create(['email' => 'customer@example.com']);
+    $wallet = $customer->wallet()->create(['balance' => '9999999999999.00']);
+    $path = legacyWorkbook([legacyRow(['legacy_balance' => '1.00'])]);
+    try {
+        $service = app(OrderImportService::class);
+        $state = $service->read($path);
+        expect($state['groups'][0]['errors'])->toContain('Saldo Lama melebihi batas saldo wallet.')
+            ->and($service->commitGroup($state, $state['groups'][0]['id'], User::factory()->create(['role' => 'admin']))['status'])->toBe('invalid');
+        expect($wallet->fresh()->balance)->toBe('9999999999999.00');
+        $this->assertDatabaseCount('orders', 0);
+        $this->assertDatabaseCount('wallet_transactions', 0);
+    } finally {
+        unlink($path);
+    }
+});
+
+it('rolls back orders and wallet balance when the legacy ledger write fails then retries cleanly', function () {
+    $path = legacyWorkbook([legacyRow(['legacy_balance' => '10.12'])]);
+    try {
+        $admin = User::factory()->create(['role' => 'admin']);
+        $customer = User::factory()->create(['email' => 'customer@example.com']);
+        $wallet = $customer->wallet()->create(['balance' => '2.34']);
+        $service = app(OrderImportService::class);
+        $state = $service->read($path);
+        DB::unprepared("CREATE TEMP TRIGGER fail_legacy_credit BEFORE INSERT ON wallet_transactions BEGIN SELECT RAISE(ABORT, 'injected credit failure'); END");
+        try {
+            expect(fn () => $service->commitGroup($state, $state['groups'][0]['id'], $admin))->toThrow(QueryException::class);
+            expect($wallet->fresh()->balance)->toBe('2.34');
+            $this->assertDatabaseCount('orders', 0);
+            $this->assertDatabaseCount('wallet_transactions', 0);
+        } finally {
+            DB::unprepared('DROP TRIGGER fail_legacy_credit');
+        }
+        expect($service->commitGroup($state, $state['groups'][0]['id'], $admin)['status'])->toBe('saved');
+        expect($wallet->fresh()->balance)->toBe('12.46');
+        $this->assertDatabaseCount('wallet_transactions', 1);
+    } finally {
+        unlink($path);
+    }
+});
+
 function legacyRow(array $replace = []): array
 {
-    return array_replace(['order_code' => 'LAWAS-001', 'email' => 'customer@example.com', 'customer_name' => 'Customer', 'title' => 'Buku Pertama', 'pre_order_code' => 'PO-01', 'categories' => 'Novel', 'quantity' => '2', 'unit_price' => '60000', 'discount' => '10000', 'historical_dp' => '50000', 'historical_paid' => '80000', 'line_total' => '110000', 'eta' => '2026-12', 'postal_code' => '01234', 'address' => 'Jalan Lama 12', 'status' => 'processing', 'weight' => '300'], $replace);
+    return array_replace(['order_code' => 'LAWAS-001', 'email' => 'customer@example.com', 'customer_name' => 'Customer', 'title' => 'Buku Pertama', 'pre_order_code' => 'PO-01', 'categories' => 'Novel', 'quantity' => '2', 'unit_price' => '60000', 'discount' => '10000', 'historical_dp' => '50000', 'historical_paid' => '80000', 'line_total' => '110000', 'eta' => '2026-12', 'postal_code' => '01234', 'address' => 'Jalan Lama 12', 'status' => 'processing', 'weight' => '300', 'legacy_balance' => ''], $replace);
 }
 
 function legacyWorkbook(array $rows, ?array $headers = null): string

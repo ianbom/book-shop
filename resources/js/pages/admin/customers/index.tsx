@@ -1,5 +1,5 @@
-import type { FormEvent } from 'react';
-import { Head, Link, router } from '@inertiajs/react';
+import { useState, type FormEvent } from 'react';
+import { Head, Link, router, useForm } from '@inertiajs/react';
 import {
     CalendarDays,
     RotateCcw,
@@ -15,7 +15,17 @@ import { SortableHeading } from '@/components/admin/shared/sortable-heading';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
-import { formatDate, rupiah } from '@/lib/format';
+import { Textarea } from '@/components/ui/textarea';
+import {
+    Dialog,
+    DialogContent,
+    DialogDescription,
+    DialogFooter,
+    DialogHeader,
+    DialogTitle,
+} from '@/components/ui/dialog';
+import InputError from '@/components/input-error';
+import { exactRupiah, formatDate } from '@/lib/format';
 import admin from '@/routes/admin';
 import type { Customer, Paginated } from '@/types/admin';
 
@@ -36,6 +46,21 @@ const selectClass =
     'border-input bg-background focus:border-ring focus:ring-ring/20 h-10 rounded-md border px-3 text-sm outline-none focus:ring-4';
 
 export default function CustomersIndex({ customers, filters }: Props) {
+    const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(
+        null,
+    );
+    const adjustment = useForm({ direction: 'credit', amount: '', reason: '' });
+    const adjustWallet = (event: FormEvent<HTMLFormElement>) => {
+        event.preventDefault();
+        if (!selectedCustomer) return;
+        adjustment.patch(`/admin/customers/${selectedCustomer.id}/wallet`, {
+            preserveScroll: true,
+            onSuccess: () => {
+                setSelectedCustomer(null);
+                adjustment.reset();
+            },
+        });
+    };
     const submit = (event: FormEvent<HTMLFormElement>) => {
         event.preventDefault();
         router.get(
@@ -246,7 +271,7 @@ export default function CustomersIndex({ customers, filters }: Props) {
                                                 </span>
                                             </td>
                                             <td className="px-4 py-3.5 text-right font-semibold">
-                                                {rupiah(
+                                                {exactRupiah(
                                                     customer.wallet_balance,
                                                 )}
                                             </td>
@@ -256,6 +281,20 @@ export default function CustomersIndex({ customers, filters }: Props) {
                                                 )}
                                             </td>
                                             <td className="px-4 py-3.5 text-right">
+                                                <Button
+                                                    variant="outline"
+                                                    size="sm"
+                                                    className="mr-2"
+                                                    onClick={() => {
+                                                        adjustment.reset();
+                                                        adjustment.clearErrors();
+                                                        setSelectedCustomer(
+                                                            customer,
+                                                        );
+                                                    }}
+                                                >
+                                                    Ubah Saldo
+                                                </Button>
                                                 <Button
                                                     asChild
                                                     variant="outline"
@@ -296,6 +335,105 @@ export default function CustomersIndex({ customers, filters }: Props) {
                     </CardContent>
                 </Card>
             </AdminListLayout>
+            <Dialog
+                open={selectedCustomer !== null}
+                onOpenChange={(open) => {
+                    if (!open && !adjustment.processing)
+                        setSelectedCustomer(null);
+                }}
+            >
+                <DialogContent>
+                    <DialogHeader>
+                        <DialogTitle>Ubah Saldo</DialogTitle>
+                        <DialogDescription>
+                            {selectedCustomer?.name} ({selectedCustomer?.email})
+                            — Saldo saat ini:{' '}
+                            {exactRupiah(
+                                selectedCustomer?.wallet_balance ?? '0.00',
+                            )}
+                        </DialogDescription>
+                    </DialogHeader>
+                    <form onSubmit={adjustWallet} className="space-y-4">
+                        <label className="grid gap-2 text-sm font-medium">
+                            Jenis perubahan
+                            <select
+                                className={selectClass}
+                                value={adjustment.data.direction}
+                                onChange={(event) =>
+                                    adjustment.setData(
+                                        'direction',
+                                        event.target.value,
+                                    )
+                                }
+                                disabled={adjustment.processing}
+                            >
+                                <option value="credit">Tambah saldo</option>
+                                <option value="debit">Kurangi saldo</option>
+                            </select>
+                            <InputError message={adjustment.errors.direction} />
+                        </label>
+                        <label className="grid gap-2 text-sm font-medium">
+                            Nominal (Rp)
+                            <Input
+                                inputMode="decimal"
+                                required
+                                pattern="(0|[1-9][0-9]{0,12})(\.[0-9]{1,2})?"
+                                value={adjustment.data.amount}
+                                onChange={(event) =>
+                                    adjustment.setData(
+                                        'amount',
+                                        event.target.value,
+                                    )
+                                }
+                                disabled={adjustment.processing}
+                                aria-describedby="adjustment-amount-help"
+                            />
+                            <span
+                                id="adjustment-amount-help"
+                                className="text-muted-foreground text-xs"
+                            >
+                                Nominal positif, tanpa pemisah ribuan. Gunakan
+                                titik untuk desimal.
+                            </span>
+                            <InputError message={adjustment.errors.amount} />
+                        </label>
+                        <label className="grid gap-2 text-sm font-medium">
+                            Alasan
+                            <Textarea
+                                required
+                                maxLength={2000}
+                                value={adjustment.data.reason}
+                                onChange={(event) =>
+                                    adjustment.setData(
+                                        'reason',
+                                        event.target.value,
+                                    )
+                                }
+                                disabled={adjustment.processing}
+                            />
+                            <InputError message={adjustment.errors.reason} />
+                        </label>
+                        <DialogFooter>
+                            <Button
+                                type="button"
+                                variant="outline"
+                                disabled={adjustment.processing}
+                                onClick={() => setSelectedCustomer(null)}
+                            >
+                                Batal
+                            </Button>
+                            <Button
+                                type="submit"
+                                disabled={adjustment.processing}
+                            >
+                                {adjustment.processing
+                                    ? 'Menyimpan...'
+                                    : 'Simpan perubahan'}
+                            </Button>
+                        </DialogFooter>
+                    </form>
+                </DialogContent>
+            </Dialog>
         </>
     );
 }

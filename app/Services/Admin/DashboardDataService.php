@@ -12,13 +12,12 @@ use App\Enums\WalletTransactionType;
 use App\Models\Book;
 use App\Models\Order;
 use App\Models\OrderItem;
-use App\Models\OrderPaymentSubmission;
 use App\Models\Shipment;
 use App\Models\VoucherUsage;
 use App\Models\Wallet;
 use App\Models\WalletTopup;
 use App\Models\WalletTransaction;
-use App\Support\OrderImportMoney as Money;
+use App\Services\Customer\OrderSettlementService;
 use Brick\Math\BigDecimal;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -34,35 +33,19 @@ class DashboardDataService
         $risk = Book::query()->where('is_active', true)->where('sale_type', BookSaleType::ReadyStock)->where('stock', '<=', 5);
         $lowStock = (clone $risk)->orderBy('stock')->orderBy('id')->limit(6)->get(['id', 'title', 'author', 'stock']);
         $readyImports = [];
-        $awaitingSettlement = $pendingReviews = 0;
+        $awaitingSettlement = 0;
         $activeStatuses = [OrderStatus::Pending, OrderStatus::WaitingPreorder, OrderStatus::Processing, OrderStatus::Packing];
         foreach (Order::query()->where('source', 'imported')->whereIn('status', [...$activeStatuses, OrderStatus::Shipping])
-            ->with(['items', 'paymentSubmissions'])->lazyById() as $order) {
+            ->with('items')->lazyById() as $order) {
             if ($order->isArchivedImport()) {
                 continue;
             }
-            $historical = $subtotal = $approved = 0;
-            foreach ($order->items as $item) {
-                $subtotal = Money::add($subtotal, Money::cents($item->subtotal));
-                $historical = Money::add($historical, Money::cents($item->historical_paid));
-            }
-            foreach ($order->paymentSubmissions->where('status', 'approved') as $submission) {
-                $approved = Money::add($approved, Money::cents($submission->amount));
-            }
-            $pending = $order->paymentSubmissions->contains('status', 'pending');
-            $ready = ! $pending && $order->shipping_selected_at !== null
-                && $order->payment_status === PaymentStatus::Paid
-                && $order->paymentSubmissions->contains('status', 'approved')
-                && $historical <= $subtotal
-                && Money::add($historical, $approved) === Money::add($subtotal, Money::cents($order->shipping_cost));
+            $ready = $order->shipping_selected_at !== null && $order->payment_status === PaymentStatus::Paid
+                && app(OrderSettlementService::class)->summary($order)['outstanding'] === '0.00';
             if ($ready) {
                 $readyImports[] = $order->id;
             } elseif (in_array($order->status, $activeStatuses, true)) {
-                if ($pending) {
-                    $pendingReviews++;
-                } else {
-                    $awaitingSettlement++;
-                }
+                $awaitingSettlement++;
             }
         }
         $processable = fn ($query) => $query->where(fn ($orders) => $orders->where('source', 'website')->orWhereIn('id', $readyImports));
@@ -94,7 +77,6 @@ class DashboardDataService
                 ])->where($processable)->count(),
                 'pending_orders' => $pendingOrders,
                 'awaiting_settlement' => $awaitingSettlement,
-                'pending_payment_reviews' => $pendingReviews,
                 'pending_topups' => WalletTopup::query()->where('status', TopupStatus::Pending)->count(),
                 'pending_shipments' => Shipment::query()->where('status', ShipmentStatus::Pending)
                     ->whereHas('order', fn ($query) => $query->where('status', '!=', OrderStatus::Cancelled)->where($processable))->count(),
@@ -115,8 +97,8 @@ class DashboardDataService
                     'id' => $order->id,
                     'order_code' => $order->order_code,
                     'source' => $order->source,
-                    'customer_name' => $order->user?->name ?? 'Customer',
-                    'item_summary' => $order->items->first()?->name ?? 'Buku',
+                    'customer_name' => $order->user->name ?? 'Customer',
+                    'item_summary' => $order->items->first()->name ?? 'Buku',
                     'quantity' => $order->items->sum('quantity'),
                     'total' => $order->total,
                     'status' => $order->status->value,
@@ -147,16 +129,15 @@ class DashboardDataService
             ->select(['id', 'historical_paid'])->lazyById() as $item) {
             $historical = $historical->plus($item->historical_paid);
         }
-        $transfers = BigDecimal::of('0.00');
-        foreach (OrderPaymentSubmission::query()->where('status', 'approved')
-            ->whereHas('order', fn ($query) => $query->where('source', 'imported'))
-            ->select(['id', 'amount'])->lazyById() as $submission) {
-            $transfers = $transfers->plus($submission->amount);
+        $importedWallet = BigDecimal::of('0.00');
+        foreach ($customerTransactions()->where('type', WalletTransactionType::OrderPayment)
+            ->whereHas('order', fn ($query) => $query->where('source', 'imported'))->lazyById() as $transaction) {
+            $importedWallet = $importedWallet->plus($transaction->amount);
         }
 
         return [
             'imported_historical_paid' => (string) $historical,
-            'approved_order_transfers' => (string) $transfers,
+            'imported_wallet_paid' => (string) $importedWallet,
             'customer_wallet_balance' => $money((float) Wallet::query()->whereHas('user',
                 fn ($query) => $query->where('role', UserRole::Customer))->sum('balance')),
             'gross_order_payments' => $money($gross),

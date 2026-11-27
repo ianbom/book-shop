@@ -863,7 +863,7 @@ export default function OrderShow({ order }: { order: OrderDetail }) {
                                 {order.settlement ? (
                                     <Info
                                         label="Metode"
-                                        value="Historis dan transfer bank; rincian pelunasan di atas."
+                                        value="Pembayaran historis dan saldo wallet."
                                     />
                                 ) : (
                                     <Line

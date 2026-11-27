@@ -36,7 +36,7 @@ type Props = {
     orders: Paginated<Order>;
     eta_months: string[];
     filters: Record<
-        'search' | 'status' | 'pre_order_code' | 'eta' | 'review' | 'source',
+        'search' | 'status' | 'pre_order_code' | 'eta' | 'source',
         string | undefined
     > & { sort: Sort; direction: 'asc' | 'desc' };
 };
@@ -53,7 +53,7 @@ const orderTabs: Array<{ label: string; value: OrderStatus | '' }> = [
 function paymentDetails(order: Order) {
     const received = order.settlement_summary
         ? BigInt(order.settlement_summary.historical_paid.replace('.', '')) +
-          BigInt(order.settlement_summary.approved_paid.replace('.', ''))
+          BigInt(order.settlement_summary.wallet_paid.replace('.', ''))
         : null;
     const paid =
         received !== null
@@ -151,26 +151,13 @@ export default function OrdersIndex({ orders, filters, eta_months }: Props) {
                         <form
                             key={JSON.stringify(filters)}
                             onSubmit={submit}
-                            className="grid gap-4 xl:grid-cols-[minmax(0,0.9fr)_minmax(0,0.9fr)_minmax(0,0.9fr)_minmax(0,1.35fr)_minmax(0,1fr)_auto] xl:items-end"
+                            className="grid gap-4 xl:grid-cols-[minmax(0,0.9fr)_minmax(0,0.9fr)_minmax(0,1.35fr)_minmax(0,1fr)_auto] xl:items-end"
                         >
                             <input
                                 type="hidden"
                                 name="source"
                                 value={filters.source ?? ''}
                             />
-                            <label className="text-foreground grid gap-2 text-xs font-bold">
-                                <span>Review transfer</span>
-                                <select
-                                    name="review"
-                                    defaultValue={filters.review ?? ''}
-                                    className="border-input bg-background h-10 rounded-md border px-3 text-sm"
-                                >
-                                    <option value="">Semua pembayaran</option>
-                                    <option value="pending">
-                                        Menunggu review
-                                    </option>
-                                </select>
-                            </label>
                             <label className="text-foreground grid gap-2 text-xs font-bold">
                                 <span className="flex items-center gap-2">
                                     <Tag className="text-primary size-4" /> Kode
@@ -401,9 +388,6 @@ export default function OrdersIndex({ orders, filters, eta_months }: Props) {
                                                                     Import
                                                                     {order.archived_import
                                                                         ? ' · Arsip'
-                                                                        : ''}
-                                                                    {order.pending_review
-                                                                        ? ' · Review transfer'
                                                                         : ''}
                                                                 </p>
                                                             )}

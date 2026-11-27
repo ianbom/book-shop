@@ -4,11 +4,15 @@ namespace App\Services\Admin;
 
 use App\Enums\OrderStatus;
 use App\Enums\UserRole;
+use App\Enums\WalletTransactionDirection;
+use App\Enums\WalletTransactionType;
 use App\Models\Book;
 use App\Models\Category;
 use App\Models\Order;
 use App\Models\PreOrderCode;
 use App\Models\User;
+use App\Models\Wallet;
+use App\Models\WalletTransaction;
 use App\Support\BookReferenceName;
 use App\Support\OrderImportMoney as Money;
 use App\Support\XlsxArchive;
@@ -28,9 +32,9 @@ use Throwable;
 
 class OrderImportService
 {
-    public const HEADERS = ['kode order', 'email customer', 'nama customer', 'nama buku', 'kode PO', 'kategori buku', 'qty', 'harga satuan', 'discount', 'total dp', 'total sudah dibayar', 'harga total', 'eta', 'kode pos', 'alamat', 'status pesanan', 'berat perbuku (gram)'];
+    public const HEADERS = ['kode order', 'email customer', 'nama customer', 'nama buku', 'kode PO', 'kategori buku', 'qty', 'harga satuan', 'discount', 'total dp', 'total sudah dibayar', 'harga total', 'eta', 'kode pos', 'alamat', 'status pesanan', 'berat perbuku (gram)', 'Saldo Lama'];
 
-    public const FIELDS = ['order_code', 'email', 'customer_name', 'title', 'pre_order_code', 'categories', 'quantity', 'unit_price', 'discount', 'historical_dp', 'historical_paid', 'line_total', 'eta', 'postal_code', 'address', 'status', 'weight'];
+    public const FIELDS = ['order_code', 'email', 'customer_name', 'title', 'pre_order_code', 'categories', 'quantity', 'unit_price', 'discount', 'historical_dp', 'historical_paid', 'line_total', 'eta', 'postal_code', 'address', 'status', 'weight', 'legacy_balance'];
 
     /** @return array<string, mixed> */
     public function read(string $path): array
@@ -71,7 +75,7 @@ class OrderImportService
                                 $mapping[$index] = self::FIELDS[$position];
                             }
                         }
-                        if (array_diff(self::FIELDS, $mapping) !== []) {
+                        if (array_diff(self::FIELDS, ['legacy_balance'], $mapping) !== []) {
                             throw ValidationException::withMessages(['file' => 'Header wajib hilang. Gunakan template import pesanan.']);
                         }
 
@@ -88,7 +92,7 @@ class OrderImportService
                         $data[$field] = is_float($value) ? json_encode($value, JSON_THROW_ON_ERROR) : (is_scalar($value) ? trim((string) $value) : '');
                         // ponytail: numeric money >= 1e12 requires text correction; raw XML decimals would lift this ceiling.
                         if ($cell instanceof NumericCell && is_float($value) && abs($value) >= 1_000_000_000_000
-                            && in_array($field, ['unit_price', 'discount', 'historical_dp', 'historical_paid', 'line_total'], true)) {
+                            && in_array($field, ['unit_price', 'discount', 'historical_dp', 'historical_paid', 'line_total', 'legacy_balance'], true)) {
                             $errors[$field] = ['Presisi nominal numerik tidak aman. Koreksi sebagai teks desimal literal.'];
                         }
                         if (mb_strlen($data[$field]) > 20000) {
@@ -133,6 +137,7 @@ class OrderImportService
         $books = Book::withTrashed()->get();
         $references = ['categories' => Category::withTrashed()->get(), 'pre_order_code' => PreOrderCode::withTrashed()->get()];
         $groups = [];
+        $balances = [];
         $codes = array_map(fn ($row) => strtoupper(trim($row['data']['order_code'] ?? '')), $state['rows']);
         $state['group_ids'] = array_intersect_key($state['group_ids'] ?? [], array_fill_keys($codes, true));
         foreach ($state['rows'] as &$row) {
@@ -149,6 +154,15 @@ class OrderImportService
             $row['references'] = [];
             $row['book'] = null;
             $row['totals'] = null;
+            $row['legacy_balance_cents'] = 0;
+            try {
+                $row['legacy_balance_cents'] = Money::cents(trim($data['legacy_balance']) === '' ? '0' : trim($data['legacy_balance']));
+                if ($row['legacy_balance_cents'] > 0) {
+                    $balances[$data['email']][$row['legacy_balance_cents']] = true;
+                }
+            } catch (ValidationException) {
+                $row['errors']['legacy_balance'] = ['Saldo Lama harus nol atau positif, maksimal dua desimal tanpa pemisah ribuan.'];
+            }
             $code = $data['order_code'];
             if (! isset($state['group_ids'][$code])) {
                 $previous = $row['group_id'] ?? null;
@@ -213,11 +227,15 @@ class OrderImportService
             $groups[$code][] = $row;
         }
         unset($row);
+        $credits = WalletTransaction::whereIn('legacy_import_key', array_map(fn ($email) => hash('sha256', $email), array_keys($balances)))->get()->keyBy('legacy_import_key');
         $state['groups'] = [];
         foreach ($groups as $code => $rows) {
             $errors = [];
             $saved = collect($rows)->firstWhere('order_id', '!=', null);
             $recovered = Order::where('import_group_key', $state['group_ids'][$code])->first();
+            $legacyAmount = max(array_column($rows, 'legacy_balance_cents'));
+            $credit = $credits->get(hash('sha256', $rows[0]['data']['email']));
+            $legacyStatus = $legacyAmount === 0 ? 'none' : ($credit ? ($credit->order_id === $recovered?->id ? 'credited' : 'skipped') : 'pending');
             if ($recovered) {
                 $saved = ['order_id' => $recovered->id];
                 foreach ($state['rows'] as &$row) {
@@ -229,6 +247,14 @@ class OrderImportService
                 unset($row);
             }
             if (! $saved) {
+                foreach ($rows as $row) {
+                    $amounts = array_keys($balances[$row['data']['email']] ?? []);
+                    $existing = $credits->get(hash('sha256', $row['data']['email']));
+                    if (count($amounts) > 1 || ($existing && $amounts !== [] && Money::cents($existing->amount) !== $amounts[0])) {
+                        $errors[] = 'Saldo Lama bertentangan untuk email '.$row['data']['email'].'. Koreksi nominal sebelum menyimpan.';
+                        $legacyStatus = 'conflict';
+                    }
+                }
                 foreach (['email', 'address', 'postal_code', 'status'] as $field) {
                     if (count(array_unique(array_column(array_column($rows, 'data'), $field))) !== 1) {
                         $errors[] = 'Data kelompok bertentangan: '.$field;
@@ -253,6 +279,13 @@ class OrderImportService
                 }
                 if ($users->isEmpty() && count(array_unique(array_column(array_column($rows, 'data'), 'customer_name'))) !== 1) {
                     $errors[] = 'Nama customer baru bertentangan.';
+                }
+                if ($legacyAmount > 0 && ! $credit) {
+                    try {
+                        Money::add(Money::cents($users->first()?->wallet?->balance ?? '0'), $legacyAmount);
+                    } catch (ValidationException) {
+                        $errors[] = 'Saldo Lama melebihi batas saldo wallet.';
+                    }
                 }
             }
             $totals = ['subtotal' => 0, 'historical_dp' => 0, 'historical_paid' => 0, 'weight' => 0];
@@ -281,6 +314,7 @@ class OrderImportService
                 $errors[] = 'Pembayaran historis melebihi total buku.';
             }
             $state['groups'][] = ['id' => $state['group_ids'][$code], 'code' => (string) $code, 'row_ids' => array_column($rows, 'id'), 'order_id' => $saved['order_id'] ?? null, 'errors' => $saved ? [] : $errors, 'subtotal' => Money::decimal($totals['subtotal']), 'historical_dp' => Money::decimal($totals['historical_dp']), 'historical_paid' => Money::decimal($totals['historical_paid']), 'outstanding_books' => Money::decimal(max(0, $totals['subtotal'] - $totals['historical_paid'])), 'weight' => $totals['weight']];
+            $state['groups'][array_key_last($state['groups'])] += ['legacy_balance' => Money::decimal($legacyAmount), 'legacy_balance_status' => $legacyStatus];
         }
 
         return $state;
@@ -376,6 +410,26 @@ class OrderImportService
                     ]);
                 }
                 $order->statusHistories()->create(['status' => $status, 'changed_by' => $admin->id, 'note' => 'Import pesanan lawas.', 'created_at' => now()]);
+                if (Money::cents($group['legacy_balance']) > 0) {
+                    $key = hash('sha256', $first['email']);
+                    $wallet = Wallet::where('user_id', $customer->id)->lockForUpdate()->first();
+                    $credit = WalletTransaction::where('legacy_import_key', $key)->lockForUpdate()->first();
+                    if ($credit && Money::cents($credit->amount) !== Money::cents($group['legacy_balance'])) {
+                        throw ValidationException::withMessages(['legacy_balance' => 'Saldo Lama berbeda dari nominal yang sudah dikreditkan.']);
+                    }
+                    if (! $credit) {
+                        $wallet ??= Wallet::create(['user_id' => $customer->id, 'balance' => '0.00']);
+                        $before = Money::cents($wallet->balance);
+                        $after = Money::add($before, Money::cents($group['legacy_balance']));
+                        $wallet->update(['balance' => Money::decimal($after)]);
+                        $wallet->transactions()->create([
+                            'order_id' => $order->id, 'created_by' => $admin->id,
+                            'type' => WalletTransactionType::LegacyImportCredit, 'direction' => WalletTransactionDirection::Credit,
+                            'amount' => $group['legacy_balance'], 'balance_before' => Money::decimal($before), 'balance_after' => Money::decimal($after),
+                            'legacy_import_key' => $key, 'note' => 'Saldo Lama dari import pesanan.', 'created_at' => now(),
+                        ]);
+                    }
+                }
 
                 return ['group_id' => $groupId, 'status' => 'saved', 'order_id' => $order->id, 'errors' => []];
             });

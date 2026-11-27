@@ -8,7 +8,6 @@ use App\Models\Order;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
-use Illuminate\Support\Str;
 use Inertia\Testing\AssertableInertia as Assert;
 use Tests\TestCase;
 
@@ -22,7 +21,7 @@ class ImportedOrderDashboardTest extends TestCase
         Http::preventStrayRequests();
     }
 
-    public function test_historical_and_approved_transfer_totals_remain_separate_from_wallet_finance(): void
+    public function test_imported_wallet_payments_enter_wallet_finance_without_double_counting_history(): void
     {
         $customer = User::factory()->create(['role' => 'customer']);
         $wallet = $customer->wallet()->create(['balance' => '75.25']);
@@ -44,23 +43,20 @@ class ImportedOrderDashboardTest extends TestCase
         $archived = $this->importedOrder($customer, 'completed', 'completed');
         $this->item($archived, '2.03', '2.03');
         $this->item($website, '9.99', '9.99');
-        $this->submission($imported, 'approved', '0.10');
-        $this->submission($imported, 'approved', '0.20');
-        $this->submission($imported, 'pending', '800.50');
-        $this->submission($imported, 'rejected', '900.75');
-        $this->submission($website, 'approved', '999.99');
+        $this->payment($imported, '0.10');
+        $this->payment($imported, '0.20');
 
         $this->actingAs(User::factory()->create(['role' => 'admin']))
             ->get(route('admin.dashboard'))
             ->assertOk()->assertInertia(fn (Assert $page) => $page
             ->where('finance.customer_wallet_balance', '75.25')
-            ->where('finance.gross_order_payments', '110.30')
+            ->where('finance.gross_order_payments', '110.60')
             ->where('finance.refunds', '5.15')
             ->where('finance.book_spend', '100.20')
-            ->where('finance.shipping_spend', '10.10')
+            ->where('finance.shipping_spend', '10.40')
             ->where('finance.voucher_discounts', '0.00')
             ->where('finance.imported_historical_paid', '1234567892.45')
-            ->where('finance.approved_order_transfers', '0.30'));
+            ->where('finance.imported_wallet_paid', '0.30'));
         Http::assertNothingSent();
     }
 
@@ -72,12 +68,12 @@ class ImportedOrderDashboardTest extends TestCase
                 'subtotal' => '6000000000000.00', 'total' => '6000000000000.00', 'shipping_cost' => '0.00',
             ]);
             $this->item($order, '6000000000000.00', '6000000000000.00');
-            $this->submission($order, 'approved', '6000000000000.00');
+            $this->payment($order, '6000000000000.00');
         }
         $this->actingAs(User::factory()->create(['role' => 'admin']))
             ->get(route('admin.dashboard'))->assertOk()->assertInertia(fn (Assert $page) => $page
             ->where('finance.imported_historical_paid', '12000000000000.00')
-            ->where('finance.approved_order_transfers', '12000000000000.00'));
+            ->where('finance.imported_wallet_paid', '12000000000000.00'));
         Http::assertNothingSent();
     }
 
@@ -105,7 +101,7 @@ class ImportedOrderDashboardTest extends TestCase
         Http::assertNothingSent();
     }
 
-    public function test_operational_queues_separate_settlement_review_and_ready_orders_using_original_status(): void
+    public function test_operational_queues_gate_on_wallet_settlement_using_original_status(): void
     {
         $customer = User::factory()->create(['role' => 'customer']);
         $website = Order::factory()->create(['user_id' => $customer->id, 'status' => 'pending']);
@@ -113,7 +109,6 @@ class ImportedOrderDashboardTest extends TestCase
         foreach (['shipping', 'completed', 'cancelled'] as $original) {
             $archive = $this->importedOrder($customer, 'pending', $original);
             $this->item($archive);
-            $this->submission($archive, 'pending', '30.00');
             $archive->shipments()->create(['shipment_code' => 'DASH-ARCHIVE-'.$original, 'courier_company' => 'jne', 'courier_type' => 'REG', 'status' => 'pending', 'price' => '10.00']);
         }
         $waiting = $this->importedOrder($customer, 'processing', 'processing');
@@ -121,16 +116,16 @@ class ImportedOrderDashboardTest extends TestCase
         $waiting->shipments()->create(['shipment_code' => 'DASH-WAITING', 'courier_company' => 'jne', 'courier_type' => 'REG', 'status' => 'pending', 'price' => '10.00']);
         $review = $this->importedOrder($customer, 'pending', 'pending', ['shipping_selected_at' => now()]);
         $this->item($review);
-        $this->submission($review, 'pending', '30.00');
         $noShipping = $this->importedOrder($customer, 'pending', 'pending', ['payment_status' => 'paid']);
         $this->item($noShipping, '100.00', '100.00');
         $unbalanced = $this->importedOrder($customer, 'packing', 'packing', ['payment_status' => 'paid', 'shipping_selected_at' => now()]);
         $this->item($unbalanced);
-        $this->submission($unbalanced, 'approved', '10.00');
+        $unbalanced->update(['wallet_amount' => '10.00']);
         foreach (['pending', 'shipping'] as $status) {
             $ready = $this->importedOrder($customer, $status, 'pending', ['payment_status' => 'paid', 'shipping_selected_at' => now()]);
             $this->item($ready);
-            $this->submission($ready, 'approved', '30.00');
+            $this->payment($ready, '30.00');
+            $ready->update(['wallet_amount' => '30.00']);
             $ready->shipments()->create(['shipment_code' => 'DASH-READY-'.$status, 'courier_company' => 'jne', 'courier_type' => 'REG', 'status' => 'pending', 'price' => '10.00']);
         }
         $cancelled = Order::factory()->create(['user_id' => $customer->id, 'status' => 'cancelled']);
@@ -141,8 +136,8 @@ class ImportedOrderDashboardTest extends TestCase
             ->assertInertia(fn (Assert $page) => $page
                 ->where('operational.orders_to_process', 2)
                 ->where('operational.pending_orders', 2)
-                ->where('operational.awaiting_settlement', 3)
-                ->where('operational.pending_payment_reviews', 1)
+                ->where('operational.awaiting_settlement', 4)
+                ->missing('operational.pending_payment_reviews')
                 ->where('operational.pending_shipments', 3));
         Http::assertNothingSent();
     }
@@ -166,14 +161,13 @@ class ImportedOrderDashboardTest extends TestCase
         ]);
     }
 
-    private function submission(Order $order, string $status, string $amount): void
+    private function payment(Order $order, string $amount): void
     {
-        $order->paymentSubmissions()->create([
-            'uploaded_by' => $order->user_id, 'submission_key' => (string) Str::uuid(),
-            'amount' => $amount, 'proof_path' => 'order-payments/dashboard.png',
-            'status' => $status, 'pending_slot' => $status === 'pending' ? 1 : null,
-            'bank_account_snapshot' => ['bank_name' => 'Bank', 'account_number' => '001', 'account_holder' => 'Toko'],
-            'billing_fingerprint' => str_repeat('a', 64),
+        $wallet = $order->user->wallet()->firstOrCreate([], ['balance' => '0.00']);
+        $wallet->transactions()->create([
+            'order_id' => $order->id, 'created_by' => $order->user_id,
+            'type' => WalletTransactionType::OrderPayment, 'direction' => WalletTransactionDirection::Debit,
+            'amount' => $amount, 'balance_before' => $amount, 'balance_after' => '0.00',
         ]);
     }
 }

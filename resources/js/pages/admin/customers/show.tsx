@@ -5,7 +5,7 @@ import { AdminListLayout } from '@/components/admin/shared/admin-list-layout';
 import { Pagination } from '@/components/admin/shared/pagination';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
-import { formatDate, rupiah } from '@/lib/format';
+import { exactRupiah, formatDate, rupiah } from '@/lib/format';
 import admin from '@/routes/admin';
 import type { PaginationLink } from '@/types/admin';
 
@@ -55,6 +55,7 @@ type Topup = {
     created_at: string | null;
 };
 type Transaction = {
+    creator: { id: number; name: string } | null;
     id: number;
     type: string;
     direction: string;
@@ -235,6 +236,7 @@ export default function CustomerShow({
             title: 'Mutasi Saldo',
             columns: [
                 'Tanggal',
+                'Pelaksana',
                 'Jenis',
                 'Arus',
                 'Jumlah',
@@ -248,11 +250,14 @@ export default function CustomerShow({
                 id: transaction.id,
                 cells: [
                     date(transaction.created_at),
+                    transaction.creator
+                        ? `${transaction.creator.name} (#${transaction.creator.id})`
+                        : '—',
                     transaction.type,
                     transaction.direction,
-                    rupiah(transaction.amount),
-                    rupiah(transaction.balance_before),
-                    rupiah(transaction.balance_after),
+                    exactRupiah(transaction.amount),
+                    exactRupiah(transaction.balance_before),
+                    exactRupiah(transaction.balance_after),
                     text(transaction.order_code ?? transaction.topup_code),
                     text(transaction.note),
                 ],
@@ -333,7 +338,7 @@ export default function CustomerShow({
                         <CardContent className="space-y-2 text-sm">
                             <h2 className="font-semibold">Saldo dompet</h2>
                             <p className="text-primary text-2xl font-bold">
-                                {rupiah(customer.wallet_balance)}
+                                {exactRupiah(customer.wallet_balance)}
                             </p>
                         </CardContent>
                     </Card>

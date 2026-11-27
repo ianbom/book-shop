@@ -16,7 +16,6 @@ import OrderSettlement from '@/components/order-settlement';
 import type {
     Settlement,
     SettlementAddress,
-    SettlementBank,
 } from '@/components/order-settlement';
 import { exactRupiah, formatDate, formatMonthYear, rupiah } from '@/lib/format';
 import type { OrderStatus, PaymentStatus, ShipmentStatus } from '@/types/admin';
@@ -118,11 +117,11 @@ function SectionHeading({
 export default function OrderShow({
     order,
     settlement_addresses,
-    settlement_banks,
+    settlement_balance,
 }: {
     order: Order;
     settlement_addresses: SettlementAddress[];
-    settlement_banks: SettlementBank[];
+    settlement_balance: string;
 }) {
     const itemCount = order.items.reduce(
         (total, item) => total + item.quantity,
@@ -205,142 +204,173 @@ export default function OrderShow({
                 <div className="@container min-w-0">
                     <div className="grid min-w-0 items-start gap-4 @min-[900px]:grid-cols-[minmax(0,1.6fr)_minmax(300px,1fr)]">
                         <div className="min-w-0 space-y-4">
-                            <section className="bg-card @container/product rounded-xl border p-4 sm:p-5">
+                            <section className="bg-card rounded-xl border p-4 sm:p-5">
                                 <SectionHeading icon={Package}>
                                     Produk yang Dibeli
                                 </SectionHeading>
                                 {order.items.length ? (
-                                    <div className="mt-4">
-                                        <div
-                                            className={`bg-muted/60 text-muted-foreground hidden gap-3 rounded-md px-3 py-2 text-xs @min-[760px]/product:grid ${order.settlement ? 'grid-cols-[minmax(0,1fr)_110px_110px_110px_60px_110px]' : 'grid-cols-[minmax(0,1fr)_110px_70px_110px]'}`}
-                                        >
-                                            <span>Produk</span>
-                                            <span className="text-right">
-                                                Harga Satuan
-                                            </span>
-                                            {order.settlement && (
-                                                <>
-                                                    <span className="text-right">
-                                                        Diskon baris
-                                                    </span>
-                                                    <span className="text-right">
-                                                        Dibayar historis
-                                                    </span>
-                                                </>
-                                            )}
-                                            <span className="text-center">
-                                                Jumlah
-                                            </span>
-                                            <span className="text-right">
-                                                Subtotal
-                                            </span>
-                                        </div>
-                                        {order.items.map((item, index) => (
-                                            <div
-                                                key={index}
-                                                className={`grid gap-2 border-b py-4 last:border-0 @min-[760px]/product:items-center @min-[760px]/product:gap-3 @min-[760px]/product:px-3 ${order.settlement ? '@min-[760px]/product:grid-cols-[minmax(0,1fr)_110px_110px_110px_60px_110px]' : '@min-[760px]/product:grid-cols-[minmax(0,1fr)_110px_70px_110px]'}`}
-                                            >
-                                                <div className="flex min-w-0 items-center gap-3">
-                                                    {item.primary_image ? (
-                                                        <img
-                                                            src={
-                                                                item
-                                                                    .primary_image
-                                                                    .url
-                                                            }
-                                                            alt={
-                                                                item
-                                                                    .primary_image
-                                                                    .alt_text ||
-                                                                item.name
-                                                            }
-                                                            className="size-14 shrink-0 rounded-md border object-cover"
-                                                        />
-                                                    ) : (
-                                                        <span
-                                                            className="bg-primary/5 text-primary flex size-14 shrink-0 items-center justify-center rounded-md"
-                                                            aria-hidden="true"
-                                                        >
-                                                            <BookOpen className="size-7" />
-                                                        </span>
-                                                    )}
-                                                    <div className="min-w-0">
-                                                        <p className="text-foreground font-semibold">
-                                                            {item.name}
-                                                        </p>
-                                                        {item.isbn && (
-                                                            <p className="text-muted-foreground text-xs">
-                                                                ISBN:{' '}
-                                                                {item.isbn}
-                                                            </p>
-                                                        )}
-                                                        {item.author && (
-                                                            <p className="text-muted-foreground text-xs">
-                                                                {item.author}
-                                                            </p>
-                                                        )}
-                                                        {item.pre_order_code && (
-                                                            <p className="text-muted-foreground text-xs">
-                                                                PO:{' '}
-                                                                {
-                                                                    item.pre_order_code
-                                                                }
-                                                            </p>
-                                                        )}
-                                                        {item.preorder_estimated_date && (
-                                                            <p className="text-muted-foreground text-xs">
-                                                                Estimasi
-                                                                preorder:{' '}
-                                                                {(order.source ===
-                                                                    'imported'
-                                                                    ? formatMonthYear
-                                                                    : formatDate)(
-                                                                    item.preorder_estimated_date,
-                                                                )}
-                                                            </p>
-                                                        )}
-                                                    </div>
-                                                </div>
-                                                <div className="flex justify-between text-sm @min-[760px]/product:block @min-[760px]/product:text-right">
-                                                    <span className="text-muted-foreground @min-[760px]/product:hidden">
-                                                        Harga
-                                                    </span>
-                                                    {money(item.value)}
-                                                </div>
-                                                {order.settlement && (
-                                                    <>
-                                                        <div className="flex justify-between text-sm @min-[760px]/product:block @min-[760px]/product:text-right">
-                                                            <span className="text-muted-foreground @min-[760px]/product:hidden">
+                                    <div
+                                        role="region"
+                                        aria-label="Daftar produk yang dibeli"
+                                        tabIndex={0}
+                                        className="focus-visible:outline-primary mt-4 overflow-x-auto focus-visible:outline-2"
+                                    >
+                                        <table className="border-border w-full border-collapse text-left text-sm [&_:is(th,td)]:border [&_:is(th,td)]:px-3 [&_:is(th,td)]:py-2.5">
+                                            <thead className="bg-muted text-foreground text-xs">
+                                                <tr>
+                                                    <th
+                                                        scope="col"
+                                                        className="min-w-52"
+                                                    >
+                                                        Produk
+                                                    </th>
+                                                    <th
+                                                        scope="col"
+                                                        className="text-right"
+                                                    >
+                                                        Harga Satuan
+                                                    </th>
+                                                    {order.settlement && (
+                                                        <>
+                                                            <th
+                                                                scope="col"
+                                                                className="text-right"
+                                                            >
                                                                 Diskon baris
-                                                            </span>
-                                                            {money(
-                                                                item.line_discount,
-                                                            )}
-                                                        </div>
-                                                        <div className="flex justify-between text-sm @min-[760px]/product:block @min-[760px]/product:text-right">
-                                                            <span className="text-muted-foreground @min-[760px]/product:hidden">
+                                                            </th>
+                                                            <th
+                                                                scope="col"
+                                                                className="text-right"
+                                                            >
                                                                 Dibayar historis
-                                                            </span>
-                                                            {money(
-                                                                item.historical_paid,
-                                                            )}
-                                                        </div>
-                                                    </>
-                                                )}
-                                                <div className="flex justify-between text-sm @min-[760px]/product:text-center">
-                                                    <span className="text-muted-foreground @min-[760px]/product:hidden">
+                                                            </th>
+                                                        </>
+                                                    )}
+                                                    <th
+                                                        scope="col"
+                                                        className="text-center"
+                                                    >
                                                         Jumlah
-                                                    </span>
-                                                    {item.quantity}
-                                                </div>
-                                                <div className="flex justify-between text-sm font-semibold @min-[760px]/product:block @min-[760px]/product:text-right">
-                                                    <span className="text-muted-foreground font-normal @min-[760px]/product:hidden">
+                                                    </th>
+                                                    <th
+                                                        scope="col"
+                                                        className="text-right"
+                                                    >
                                                         Subtotal
-                                                    </span>
-                                                    {money(item.subtotal)}
-                                                </div>
-                                            </div>
-                                        ))}
+                                                    </th>
+                                                </tr>
+                                            </thead>
+                                            <tbody>
+                                                {order.items.map(
+                                                    (item, index) => (
+                                                        <tr
+                                                            key={index}
+                                                            className="even:bg-muted/40"
+                                                        >
+                                                            <th
+                                                                scope="row"
+                                                                className="font-normal"
+                                                            >
+                                                                <div className="flex min-w-0 items-center gap-3">
+                                                                    {item.primary_image ? (
+                                                                        <img
+                                                                            src={
+                                                                                item
+                                                                                    .primary_image
+                                                                                    .url
+                                                                            }
+                                                                            alt={
+                                                                                item
+                                                                                    .primary_image
+                                                                                    .alt_text ||
+                                                                                item.name
+                                                                            }
+                                                                            className="size-14 shrink-0 rounded-md border object-cover"
+                                                                        />
+                                                                    ) : (
+                                                                        <span
+                                                                            className="bg-primary/5 text-primary flex size-14 shrink-0 items-center justify-center rounded-md"
+                                                                            aria-hidden="true"
+                                                                        >
+                                                                            <BookOpen className="size-7" />
+                                                                        </span>
+                                                                    )}
+                                                                    <div className="min-w-0">
+                                                                        <p className="text-foreground font-semibold">
+                                                                            {
+                                                                                item.name
+                                                                            }
+                                                                        </p>
+                                                                        {item.isbn && (
+                                                                            <p className="text-muted-foreground text-xs">
+                                                                                ISBN:{' '}
+                                                                                {
+                                                                                    item.isbn
+                                                                                }
+                                                                            </p>
+                                                                        )}
+                                                                        {item.author && (
+                                                                            <p className="text-muted-foreground text-xs">
+                                                                                {
+                                                                                    item.author
+                                                                                }
+                                                                            </p>
+                                                                        )}
+                                                                        {item.pre_order_code && (
+                                                                            <p className="text-muted-foreground text-xs">
+                                                                                PO:{' '}
+                                                                                {
+                                                                                    item.pre_order_code
+                                                                                }
+                                                                            </p>
+                                                                        )}
+                                                                        {item.preorder_estimated_date && (
+                                                                            <p className="text-muted-foreground text-xs">
+                                                                                Estimasi
+                                                                                preorder:{' '}
+                                                                                {(order.source ===
+                                                                                    'imported'
+                                                                                    ? formatMonthYear
+                                                                                    : formatDate)(
+                                                                                    item.preorder_estimated_date,
+                                                                                )}
+                                                                            </p>
+                                                                        )}
+                                                                    </div>
+                                                                </div>
+                                                            </th>
+                                                            <td className="text-right whitespace-nowrap tabular-nums">
+                                                                {money(
+                                                                    item.value,
+                                                                )}
+                                                            </td>
+                                                            {order.settlement && (
+                                                                <>
+                                                                    <td className="text-right whitespace-nowrap tabular-nums">
+                                                                        {money(
+                                                                            item.line_discount,
+                                                                        )}
+                                                                    </td>
+                                                                    <td className="text-right whitespace-nowrap tabular-nums">
+                                                                        {money(
+                                                                            item.historical_paid,
+                                                                        )}
+                                                                    </td>
+                                                                </>
+                                                            )}
+                                                            <td className="text-center tabular-nums">
+                                                                {item.quantity}
+                                                            </td>
+                                                            <td className="text-right font-semibold whitespace-nowrap tabular-nums">
+                                                                {money(
+                                                                    item.subtotal,
+                                                                )}
+                                                            </td>
+                                                        </tr>
+                                                    ),
+                                                )}
+                                            </tbody>
+                                        </table>
                                     </div>
                                 ) : (
                                     <p className="text-muted-foreground pt-4 text-sm">
@@ -480,11 +510,11 @@ export default function OrderShow({
                                                 </dd>
                                             </div>
                                             <div className="flex justify-between gap-3">
-                                                <dt>Transfer disetujui</dt>
+                                                <dt>Dibayar dengan saldo</dt>
                                                 <dd className="font-semibold">
                                                     {money(
                                                         order.settlement.summary
-                                                            .approved_paid,
+                                                            .wallet_paid,
                                                     )}
                                                 </dd>
                                             </div>
@@ -614,7 +644,7 @@ export default function OrderShow({
                                         </dt>
                                         <dd className="text-right font-medium">
                                             {order.settlement
-                                                ? 'Historis dan transfer bank'
+                                                ? 'Pembayaran historis dan saldo'
                                                 : 'Saldo Buku Order'}
                                         </dd>
                                     </div>
@@ -654,7 +684,7 @@ export default function OrderShow({
                                         orderId={order.id}
                                         settlement={order.settlement}
                                         addresses={settlement_addresses}
-                                        banks={settlement_banks}
+                                        balance={settlement_balance}
                                     />
                                 )}
                                 {order.wallet_transactions.length > 0 && (

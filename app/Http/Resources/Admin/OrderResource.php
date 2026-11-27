@@ -23,7 +23,6 @@ class OrderResource extends JsonResource
             'id' => $this->id,
             'order_code' => $this->order_code,
             'source' => $this->source,
-            'pending_review' => (bool) $this->getAttribute('pending_review'),
             'shipping_selected' => ! $this->isImported() || $this->shipping_selected_at !== null,
             'archived_import' => $this->isArchivedImport(),
             'settlement_summary' => $this->isImported() ? app(OrderSettlementService::class)->summary($this->resource) : null,

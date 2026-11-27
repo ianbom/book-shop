@@ -34,7 +34,7 @@ import {
     SheetHeader,
     SheetTitle,
 } from '@/components/ui/sheet';
-import { formatDate, rupiah } from '@/lib/format';
+import { exactRupiah, formatDate, rupiah } from '@/lib/format';
 import type { WalletTransactionType } from '@/types/admin';
 import type {
     CustomerBankAccount,
@@ -45,6 +45,7 @@ import type {
 
 const url = '/customer/dashboard/wallets';
 const transactionTypes: Record<WalletTransactionType, string> = {
+    legacy_import_credit: 'Impor Saldo Lama',
     topup_credit: 'Top-up saldo',
     order_payment: 'Pembayaran pesanan',
     order_refund: 'Pengembalian dana',
@@ -217,7 +218,7 @@ export default function WalletsIndex({
                                     Saldo saat ini
                                 </p>
                                 <p className="font-heading text-foreground mt-1 text-[clamp(1.5rem,7.5vw,2.5rem)] font-bold md:text-3xl">
-                                    {rupiah(balance)}
+                                    {exactRupiah(balance)}
                                 </p>
                             </div>
                             <span className="bg-primary/10 text-primary flex size-12 items-center justify-center rounded-xl">
@@ -565,7 +566,7 @@ export default function WalletsIndex({
                                                             {isCredit
                                                                 ? '+'
                                                                 : '−'}
-                                                            {rupiah(
+                                                            {exactRupiah(
                                                                 transaction.amount,
                                                             )}
                                                         </p>
@@ -573,7 +574,7 @@ export default function WalletsIndex({
                                                             Saldo setelahnya
                                                         </p>
                                                         <p className="mt-1 font-semibold">
-                                                            {rupiah(
+                                                            {exactRupiah(
                                                                 transaction.balance_after,
                                                             )}
                                                         </p>
@@ -650,13 +651,13 @@ export default function WalletsIndex({
                                                                     {isCredit
                                                                         ? '+'
                                                                         : '−'}
-                                                                    {rupiah(
+                                                                    {exactRupiah(
                                                                         transaction.amount,
                                                                     )}
                                                                 </span>
                                                             </td>
                                                             <td className="text-foreground px-4 py-3.5 font-semibold">
-                                                                {rupiah(
+                                                                {exactRupiah(
                                                                     transaction.balance_after,
                                                                 )}
                                                             </td>

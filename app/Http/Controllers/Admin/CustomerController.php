@@ -4,11 +4,14 @@ namespace App\Http\Controllers\Admin;
 
 use App\Enums\UserRole;
 use App\Http\Controllers\Controller;
+use App\Http\Requests\Admin\Customers\AdjustWalletRequest;
 use App\Http\Resources\Admin\CustomerResource;
 use App\Models\CartItem;
 use App\Models\User;
 use App\Models\WalletTransaction;
 use App\Services\Admin\CustomerListService;
+use App\Services\Admin\CustomerWalletAdjustmentService;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 use Illuminate\Validation\Rule;
@@ -34,6 +37,17 @@ class CustomerController extends Controller
             'customers' => CustomerResource::collection($this->service->paginate($filters)),
             'filters' => $filters,
         ]);
+    }
+
+    public function adjustWallet(AdjustWalletRequest $request, User $customer, CustomerWalletAdjustmentService $service): RedirectResponse
+    {
+        $service->adjust($customer, [
+            'direction' => $request->validated('direction'),
+            'amount' => $request->validated('amount'),
+            'reason' => $request->validated('reason'),
+        ], $request->user());
+
+        return back()->with('success', 'Saldo customer berhasil diperbarui.');
     }
 
     public function show(User $customer): Response
@@ -91,7 +105,7 @@ class CustomerController extends Controller
                 'reviewed_at' => $topup->reviewed_at?->toISOString(),
                 'created_at' => $topup->created_at?->toISOString(),
             ])),
-            'transactions' => JsonResource::collection($paginate(WalletTransaction::query()->where('wallet_id', $wallet?->id ?? 0)->with(['order', 'topup'])->latest(), 'transactions_page')->through(fn ($transaction) => [
+            'transactions' => JsonResource::collection($paginate(WalletTransaction::query()->where('wallet_id', $wallet?->id ?? 0)->with(['order', 'topup', 'creator' => fn ($query) => $query->withTrashed()])->latest()->orderByDesc('id'), 'transactions_page')->through(fn ($transaction) => [
                 'id' => $transaction->id,
                 'type' => $transaction->type->value,
                 'direction' => $transaction->direction->value,
@@ -99,6 +113,7 @@ class CustomerController extends Controller
                 'balance_before' => $transaction->balance_before,
                 'balance_after' => $transaction->balance_after,
                 'note' => $transaction->note,
+                'creator' => $transaction->creator ? ['id' => $transaction->creator->id, 'name' => $transaction->creator->name] : null,
                 'order_code' => $transaction->order?->order_code,
                 'topup_code' => $transaction->topup?->topup_code,
                 'created_at' => $transaction->created_at?->toISOString(),

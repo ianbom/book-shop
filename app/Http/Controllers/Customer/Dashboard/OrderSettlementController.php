@@ -15,7 +15,7 @@ class OrderSettlementController extends Controller
     public function rates(OrderSettlementRequest $request, Order $order, OrderSettlementService $service): JsonResponse
     {
         $order = $request->user()->orders()->findOrFail($order->id);
-        $address = $request->user()->addresses()->findOrFail($request->validated('address_id'));
+        $address = $request->user()->addresses()->whereKey($request->validated('address_id'))->firstOrFail();
 
         return response()->json(['rates' => $service->rates($order, $address)]);
     }
@@ -24,16 +24,16 @@ class OrderSettlementController extends Controller
     {
         $order = $request->user()->orders()->findOrFail($order->id);
         $service->selectShipping($order, $request->user(), $request->validated());
-        Inertia::flash('toast', ['type' => 'success', 'message' => 'Pengiriman dipilih. Booking dilakukan setelah pelunasan disetujui.']);
+        Inertia::flash('toast', ['type' => 'success', 'message' => 'Pengiriman dipilih. Bayar sisa tagihan melalui wallet.']);
 
         return back();
     }
 
-    public function store(OrderSettlementRequest $request, Order $order, OrderSettlementService $service): RedirectResponse
+    public function pay(OrderSettlementRequest $request, Order $order, OrderSettlementService $service): RedirectResponse
     {
         $order = $request->user()->orders()->findOrFail($order->id);
-        $service->submit($order, $request->user(), $request->safe()->except('proof'), $request->file('proof'));
-        Inertia::flash('toast', ['type' => 'success', 'message' => 'Bukti transfer menunggu pemeriksaan admin.']);
+        $service->pay($order, $request->user(), $request->validated('amount'));
+        Inertia::flash('toast', ['type' => 'success', 'message' => 'Pesanan berhasil dilunasi melalui wallet.']);
 
         return back();
     }

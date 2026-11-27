@@ -14,13 +14,8 @@ class OrderSettlementRequest extends FormRequest
     /** @return array<string, list<string>> */
     public function rules(): array
     {
-        if ($this->routeIs('*.settlement.submissions')) {
-            return [
-                'submission_key' => ['required', 'uuid'],
-                'amount' => ['required', 'string'],
-                'bank_account_index' => ['required', 'integer', 'min:0'],
-                'proof' => ['required', 'file', 'mimes:jpg,jpeg,png,pdf', 'extensions:jpg,jpeg,png,pdf', 'max:5120'],
-            ];
+        if ($this->routeIs('*.settlement.payment')) {
+            return ['amount' => ['required', 'string']];
         }
 
         return [

@@ -16,14 +16,9 @@ class OrderSettlementResource extends JsonResource
         return [
             'archived' => $this->isArchivedImport(),
             'locked' => $this->isArchivedImport() || ! in_array($this->status->value, ['pending', 'waiting_preorder', 'processing', 'packing'], true)
-                || $this->payment_status->value === 'paid' || $this->paymentSubmissions()->whereIn('status', ['pending', 'approved'])->exists(),
+                || $this->payment_status->value === 'paid',
             'summary' => app(OrderSettlementService::class)->summary($this->resource),
-            'submissions' => $this->paymentSubmissions()->latest('id')->get()->map(fn ($submission) => [
-                'id' => $submission->id, 'amount' => $submission->amount, 'status' => $submission->status,
-                'reason' => $submission->reason, 'bank_account' => $submission->bank_account_snapshot,
-                'proof_url' => route('order-payments.proof', $submission),
-                'created_at' => $submission->created_at?->toISOString(), 'reviewed_at' => $submission->reviewed_at?->toISOString(),
-            ]),
+
         ];
     }
 }

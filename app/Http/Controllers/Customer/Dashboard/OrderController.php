@@ -7,13 +7,11 @@ use App\Enums\PaymentStatus;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\OrderSettlementResource;
 use App\Models\Order;
-use App\Models\StoreSetting;
 use App\Models\User;
 use App\Services\Customer\Dashboard\OrderCancellationService;
 use App\Services\Customer\Dashboard\OrderListService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
 use Inertia\Inertia;
@@ -125,8 +123,7 @@ class OrderController extends Controller
                 'id', 'label', 'destination_contact_name', 'destination_contact_phone',
                 'destination_address', 'destination_postal_code',
             ]) : [],
-            'settlement_banks' => $order->isImported() ? collect(StoreSetting::query()->first()?->bank_accounts ?? [])
-                ->map(fn ($bank, $index) => ['index' => $index, ...Arr::only($bank, ['bank_name', 'account_number', 'account_holder'])])->values() : [],
+            'settlement_balance' => $user->wallet->balance ?? '0.00',
         ]);
     }
 

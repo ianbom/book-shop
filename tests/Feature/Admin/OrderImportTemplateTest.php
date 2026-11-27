@@ -34,13 +34,13 @@ it('distributes a header only import sheet with separate literal examples and in
     } finally {
         $reader->close();
     }
-    expect(OrderImportService::HEADERS)->toHaveCount(17)->not->toContain('berat perbuku');
+    expect(OrderImportService::HEADERS)->toHaveCount(18)->toContain('Saldo Lama')->not->toContain('berat perbuku');
     expect($sheets['Sheet1'])->toBe([OrderImportService::HEADERS])->and($sheets)->toHaveKeys(['Petunjuk', 'Contoh']);
     expect($sheets['Contoh'][0])->toBe(OrderImportService::HEADERS);
     expect($sheets['Contoh'][1][0])->toBe('LAWAS-001')->and($sheets['Contoh'][2][0])->toBe('LAWAS-001');
     $instructions = implode(' ', array_merge(...$sheets['Petunjuk']));
     expect($instructions)->toContain('YYYY-MM')->toContain('DP')->toContain('Sheet1')->toContain('1000')->toContain('5 MB')
-        ->toContain('processing, delivered, completed')->toContain('shipping')->toContain('5 digit')->toContain('sama harga total');
+        ->toContain('processing, delivered, completed')->toContain('shipping')->toContain('5 digit')->toContain('sama harga total')->toContain('Saldo Lama');
     expect(array_values(array_unique(array_column(array_slice($sheets['Contoh'], 1), 15))))->toBe(['processing', 'delivered', 'completed']);
     foreach (array_slice($sheets['Contoh'], 1) as $example) {
         if (in_array($example[15], ['delivered', 'completed'], true)) {

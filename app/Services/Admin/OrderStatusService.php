@@ -23,6 +23,8 @@ class OrderStatusService
     public function update(Order $order, OrderStatus $nextStatus, ?string $note, User $admin): Order
     {
         return DB::transaction(function () use ($order, $nextStatus, $note, $admin): Order {
+            User::withTrashed()->whereKey($order->user_id)->lockForUpdate()->firstOrFail();
+            Wallet::query()->where('user_id', $order->user_id)->lockForUpdate()->first();
             $order = Order::lockForUpdate()->findOrFail($order->id);
             $completeImportedDelivery = $nextStatus === OrderStatus::Completed && $this->canCompleteImportedDelivery($order);
             if (! $completeImportedDelivery && $order->isImported() && ($order->isArchivedImport() || $nextStatus === OrderStatus::Cancelled)) {
@@ -84,7 +86,7 @@ class OrderStatusService
             && $order->status === OrderStatus::Shipping
             && $order->payment_status === PaymentStatus::Paid
             && filled($order->shippingAddress?->destination_address)
-            && preg_match('/\A[0-9]{5}\z/', $order->shippingAddress?->destination_postal_code ?? '') === 1
+            && preg_match('/\A[0-9]{5}\z/', $order->shippingAddress->destination_postal_code ?? '') === 1
             && app(OrderSettlementService::class)->summary($order)['outstanding'] === '0.00';
     }
 

@@ -8,7 +8,7 @@ use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
-#[Fillable(['wallet_id', 'topup_id', 'order_id', 'created_by', 'type', 'direction', 'amount', 'balance_before', 'balance_after', 'note', 'created_at'])]
+#[Fillable(['wallet_id', 'topup_id', 'order_id', 'created_by', 'type', 'direction', 'amount', 'balance_before', 'balance_after', 'note', 'created_at', 'legacy_import_key'])]
 class WalletTransaction extends Model
 {
     public $timestamps = false;
@@ -46,6 +46,6 @@ class WalletTransaction extends Model
     /** @return BelongsTo<User, $this> */
     public function creator(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'created_by');
+        return $this->belongsTo(User::class, 'created_by')->withTrashed();
     }
 }

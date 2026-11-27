@@ -34,21 +34,18 @@ class OrderController extends Controller
         $request->validate([
             'pre_order_code' => ['nullable', 'string', 'max:255'],
             'eta' => ['nullable', 'date_format:Y-m'],
-            'review' => ['nullable', 'in:pending'],
             'source' => ['nullable', 'in:website,imported'],
             'sort' => ['nullable', Rule::in(['order_code', 'customer_name', 'subtotal', 'shipping_cost', 'total', 'created_at', 'eta'])],
             'direction' => ['nullable', Rule::in(['asc', 'desc'])],
         ]);
 
-        $filters = array_merge($request->only(['search', 'status', 'pre_order_code', 'eta', 'review', 'source']), [
+        $filters = array_merge($request->only(['search', 'status', 'pre_order_code', 'eta', 'source']), [
             'sort' => $request->input('sort') ?: 'created_at',
             'direction' => $request->input('direction') ?: 'desc',
         ]);
         $eta = $request->filled('eta') ? Carbon::createFromFormat('!Y-m', $filters['eta']) : null;
         $status = OrderStatus::tryFrom($request->string('status')->toString());
         $orders = Order::query()
-            ->withExists(['paymentSubmissions as pending_review' => fn ($query) => $query->where('status', 'pending')])
-            ->when($request->input('review') === 'pending', fn ($query) => $query->whereHas('paymentSubmissions', fn ($submissions) => $submissions->where('status', 'pending')))
             ->with([
                 'user' => fn ($query) => $query->withTrashed()->select('id', 'name', 'email'),
                 'items' => fn ($query) => $query->orderBy('id'),

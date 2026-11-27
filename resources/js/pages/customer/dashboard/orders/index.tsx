@@ -344,7 +344,7 @@ export default function OrdersIndex({
                                     </p>
                                     {order.source === 'imported' && (
                                         <p className="text-primary text-xs">
-                                            Pesanan import · transfer bank
+                                            Pesanan import · pelunasan saldo
                                         </p>
                                     )}
                                 </div>
@@ -630,7 +630,7 @@ export default function OrdersIndex({
                                                         'imported' && (
                                                         <p className="text-primary text-xs font-normal">
                                                             Pesanan import ·
-                                                            transfer bank
+                                                            pelunasan saldo
                                                         </p>
                                                     )}
                                                 </td>

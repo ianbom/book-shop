@@ -107,12 +107,11 @@ export type StockMovement = {
 };
 export type Order = {
     source: 'website' | 'imported';
-    pending_review: boolean;
     shipping_selected: boolean;
     archived_import: boolean;
     settlement_summary: {
         historical_paid: string;
-        approved_paid: string;
+        wallet_paid: string;
         outstanding: string;
     } | null;
     id: number;
@@ -211,12 +210,14 @@ export type WalletTopup = {
 };
 export type WalletTransactionType =
     | 'topup_credit'
+    | 'legacy_import_credit'
     | 'order_payment'
     | 'order_refund'
     | 'admin_adjustment_credit'
     | 'admin_adjustment_debit';
 export type WalletTransaction = {
     id: number;
+    creator_name?: string | null;
     user: { name: string | null; email: string | null };
     order_code: string | null;
     topup_code: string | null;
