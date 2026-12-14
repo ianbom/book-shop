@@ -1,9 +1,13 @@
 import { ChevronLeft, ChevronRight, ImageOff } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
-import type { CustomerBook } from '@/types';
+import type { BookInformation } from '@/types';
 
-export function BookImageGallery({ book }: { book: CustomerBook }) {
+export function BookImageGallery({
+    book,
+}: {
+    book: Pick<BookInformation, 'id' | 'title' | 'images'>;
+}) {
     const [activeIndex, setActiveIndex] = useState(0);
     const touchStart = useRef<number | null>(null);
     const images = book.images;

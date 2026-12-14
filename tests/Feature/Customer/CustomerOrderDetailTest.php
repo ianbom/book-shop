@@ -5,6 +5,7 @@ namespace Tests\Feature\Customer;
 use App\Enums\UserRole;
 use App\Models\Book;
 use App\Models\BookImage;
+use App\Models\Category;
 use App\Models\Order;
 use App\Models\OrderItem;
 use App\Models\OrderStatusHistory;
@@ -49,6 +50,9 @@ class CustomerOrderDetailTest extends TestCase
             ->assertInertia(fn (Assert $page) => $page
                 ->where('order.items.0.name', 'Buku Contoh')
                 ->where('order.items.0.primary_image', null)
+                ->where('order.items.0.description', null)
+                ->has('order.items.0.images', 0)
+                ->has('order.items.0.categories', 0)
                 ->where('order.status_histories.0.status', 'pending')
                 ->missing('order.items.0.book_id')
                 ->missing('order.status_histories.0.changed_by')
@@ -82,7 +86,9 @@ class CustomerOrderDetailTest extends TestCase
     public function test_detail_shows_primary_book_cover_even_when_book_is_archived(): void
     {
         $owner = User::factory()->create(['role' => UserRole::Customer]);
-        $book = Book::factory()->create();
+        $book = Book::factory()->create(['title' => 'Judul katalog', 'description' => 'Sinopsis katalog', 'price' => 200000]);
+        $category = Category::factory()->create(['name' => 'Buku anak']);
+        $book->categories()->attach($category);
         BookImage::factory()->create(['book_id' => $book->id, 'image_path' => 'books/other.webp', 'is_primary' => false]);
         BookImage::factory()->create(['book_id' => $book->id, 'image_path' => 'books/cover.webp', 'alt_text' => 'Sampul buku', 'is_primary' => true]);
         $order = Order::create(['order_code' => 'ORD-COVER-1', 'user_id' => $owner->id, 'subtotal' => 100000, 'total' => 100000, 'wallet_amount' => 100000]);
@@ -91,8 +97,40 @@ class CustomerOrderDetailTest extends TestCase
 
         $this->actingAs($owner)->get(route('customer.dashboard.orders.show', $order))
             ->assertInertia(fn (Assert $page) => $page
+                ->where('order.items.0.name', 'Buku Contoh')
+                ->where('order.items.0.value', '100000.00')
+                ->where('order.items.0.description', 'Sinopsis katalog')
+                ->where('order.items.0.categories.0.name', 'Buku anak')
+                ->has('order.items.0.images', 2)
+                ->where('order.items.0.images.0.url', Storage::disk('public')->url('books/cover.webp'))
                 ->where('order.items.0.primary_image.url', Storage::disk('public')->url('books/cover.webp'))
                 ->where('order.items.0.primary_image.alt_text', 'Sampul buku')
+                ->missing('order.items.0.stock')
                 ->missing('order.items.0.book_id'));
+    }
+
+    public function test_imported_preorder_keeps_its_ordered_book_details(): void
+    {
+        $owner = User::factory()->create(['role' => UserRole::Customer]);
+        $book = Book::factory()->create(['description' => 'Sinopsis baru', 'price' => 200000]);
+        $order = Order::factory()->create(['source' => 'imported', 'user_id' => $owner->id, 'subtotal' => 100000, 'total' => 100000, 'wallet_amount' => 0]);
+        $order->items()->create([
+            'book_id' => $book->id, 'name' => 'Judul saat dipesan', 'author' => 'Penulis saat dipesan',
+            'description' => 'Sinopsis saat dipesan', 'isbn' => '9780000000001',
+            'value' => 100000, 'quantity' => 1, 'weight' => 500, 'subtotal' => 100000,
+            'sale_type' => 'preorder', 'pre_order_code' => 'PO-LAMA', 'preorder_estimated_date' => '2026-12-01',
+        ]);
+
+        $this->actingAs($owner)->get(route('customer.dashboard.orders.show', $order))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('order.items.0.name', 'Judul saat dipesan')
+                ->where('order.items.0.author', 'Penulis saat dipesan')
+                ->where('order.items.0.isbn', '9780000000001')
+                ->where('order.items.0.value', '100000.00')
+                ->where('order.items.0.description', 'Sinopsis saat dipesan')
+                ->where('order.items.0.sale_type', 'preorder')
+                ->where('order.items.0.pre_order_code', 'PO-LAMA')
+                ->where('order.items.0.preorder_estimated_date', '2026-12-01'));
     }
 }

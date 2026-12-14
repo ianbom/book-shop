@@ -1,6 +1,7 @@
 <?php
 
 use App\Enums\UserRole;
+use App\Http\Middleware\EnsureCustomerEmailIsVerified;
 use App\Http\Middleware\EnsurePasswordChanged;
 use App\Http\Middleware\HandleInertiaRequests;
 use Illuminate\Contracts\Auth\Middleware\AuthenticatesRequests;
@@ -20,6 +21,7 @@ return Application::configure(basePath: dirname(__DIR__))
     ->withMiddleware(function (Middleware $middleware): void {
         $middleware->validateCsrfTokens(except: ['webhooks/biteship']);
         $middleware->encryptCookies(except: ['sidebar_state']);
+        $middleware->alias(['verified' => EnsureCustomerEmailIsVerified::class]);
         $middleware->redirectUsersTo(fn (Request $request): string => $request->user()?->getRawOriginal('role') === UserRole::Admin->value
             ? route('admin.dashboard')
             : route('home'),

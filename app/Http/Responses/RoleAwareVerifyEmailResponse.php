@@ -12,6 +12,10 @@ class RoleAwareVerifyEmailResponse implements VerifyEmailResponse
 {
     public function toResponse($request): Response
     {
+        if ($request->user()?->must_change_password) {
+            return to_route('password.change');
+        }
+
         if ($request->user()?->role !== UserRole::Admin) {
             $request->session()->forget('url.intended');
 

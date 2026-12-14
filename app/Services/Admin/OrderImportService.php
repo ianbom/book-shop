@@ -350,6 +350,7 @@ class OrderImportService
                 if (! $customer) {
                     $customer = new User(['name' => $first['customer_name'], 'email' => $first['email'], 'password' => 'customer123']);
                     $customer->forceFill(['role' => UserRole::Customer, 'must_change_password' => true])->save();
+                    $customer->sendEmailVerificationNotification();
                 }
                 $settled = in_array($first['status'], ['delivered', 'completed'], true);
                 $status = $first['status'] === 'delivered' ? OrderStatus::Shipping->value : $first['status'];

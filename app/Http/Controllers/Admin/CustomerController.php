@@ -5,16 +5,23 @@ namespace App\Http\Controllers\Admin;
 use App\Enums\UserRole;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\Customers\AdjustWalletRequest;
+use App\Http\Requests\Admin\Customers\UpdateCustomerRequest;
 use App\Http\Resources\Admin\CustomerResource;
 use App\Models\CartItem;
 use App\Models\User;
 use App\Models\WalletTransaction;
 use App\Services\Admin\CustomerListService;
 use App\Services\Admin\CustomerWalletAdjustmentService;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Password;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -48,6 +55,61 @@ class CustomerController extends Controller
         ], $request->user());
 
         return back()->with('success', 'Saldo customer berhasil diperbarui.');
+    }
+
+    public function update(UpdateCustomerRequest $request, User $customer): RedirectResponse
+    {
+        try {
+            $emailChanged = DB::transaction(function () use ($request, $customer): bool {
+                $customer = User::query()->lockForUpdate()->findOrFail($customer->id);
+                abort_unless($customer->role === UserRole::Customer, 404);
+
+                $email = $request->validated('email');
+                $password = $request->validated('password');
+                $emailChanged = Str::lower($customer->email) !== $email;
+                if (! $emailChanged && $password === null) {
+                    return false;
+                }
+
+                $broker = Password::broker(config('fortify.passwords'));
+                $broker->deleteToken($customer);
+
+                if ($emailChanged) {
+                    $customer->email = $email;
+                    $customer->email_verified_at = null;
+                    $broker->deleteToken($customer);
+                }
+
+                if ($password !== null) {
+                    $customer->password = Hash::make($password);
+                    $customer->setRememberToken(Str::random(60));
+                }
+
+                $customer->save();
+
+                if ($password !== null && config('session.driver') === 'database') {
+                    DB::connection(config('session.connection'))->table(config('session.table'))
+                        ->where('user_id', $customer->id)->delete();
+                }
+
+                if ($emailChanged) {
+                    $customer->sendEmailVerificationNotification();
+                }
+
+                return $emailChanged;
+            });
+        } catch (UniqueConstraintViolationException) {
+            throw ValidationException::withMessages(['email' => 'Email sudah digunakan.']);
+        }
+
+        Inertia::flash('toast', [
+            'type' => 'success',
+            'message' => $emailChanged
+                ? 'Data pelanggan disimpan. Verifikasi email baru masuk antrean.'
+                : 'Data pelanggan disimpan.',
+        ]);
+
+        return back();
     }
 
     public function show(User $customer): Response

@@ -43,7 +43,7 @@ Fitur ini tidak mengganti checkout wallet, tidak menjadikan transfer sebagai pil
 - SKU, ISBN, penulis, dan dimensi boleh kosong. Jangan mengisi nilai fiktif untuk melewati validasi.
 - Nama buku yang sama secara ternormalisasi menggunakan satu master buku. Master baru mengambil kode PO dan ETA dari baris pertama yang cocok; metadata PO/ETA master yang sudah ada tidak ditimpa.
 - Kode PO dan ETA setiap item pesanan harus disimpan sebagai snapshot, terpisah dari metadata master buku.
-- Akun baru menggunakan password awal `customer123`, wajib diganti pada login pertama, tanpa verifikasi email. Password customer yang sudah ada tidak diubah.
+- Akun baru menggunakan password awal `customer123`. Customer harus memverifikasi email, lalu mengganti password sebelum membuka Pesanan Saya. Password customer yang sudah ada tidak diubah.
 
 ## 3. Sumber Excel dan Pemetaan Data
 
@@ -120,11 +120,11 @@ Draf kedaluwarsa menampilkan pesan yang jelas dan meminta upload ulang. Jangan m
 
 ### 5.1 Customer
 
-Email dinormalisasi untuk pencocokan agar perbedaan kapital tidak membuat akun baru. Jika customer sudah ada, gunakan akun tersebut tanpa mereset password atau menimpa profil diam-diam. Akun baru dibuat sebagai customer, password di-hash, dan ditandai wajib mengganti password.
+Email dinormalisasi untuk pencocokan agar perbedaan kapital tidak membuat akun baru. Jika customer sudah ada, gunakan akun tersebut tanpa mereset password atau menimpa profil diam-diam. Akun baru dibuat sebagai customer dengan email belum terverifikasi, password di-hash, dan penanda wajib ganti password.
 
-Email yang terkait akun admin, akun terhapus, atau identitas yang ambigu harus menghasilkan konflik untuk pemeriksaan, bukan perubahan role, pemulihan akun, maupun reset password otomatis. Tidak ada pengiriman password atau notifikasi massal sebagai efek samping import tanpa rancangan tambahan.
+Email yang terkait akun admin, akun terhapus, atau identitas yang ambigu harus menghasilkan konflik untuk pemeriksaan, bukan perubahan role, pemulihan akun, maupun reset password otomatis.
 
-Password bersama memiliki risiko akses oleh pihak yang mengetahui email customer. Wajib ganti password adalah keputusan yang sudah dipilih, bukan bukti verifikasi kepemilikan email. Terapkan rate limit login dan jangan mengekspos password hash, daftar kredensial, atau data customer melalui halaman publik.
+Setelah import berhasil disimpan, sistem mengantrekan satu email verifikasi per akun baru. Customer dapat meminta tautan baru dari halaman verifikasi. Akun yang sudah ada tidak mendapat kiriman otomatis dari import. Email verifikasi tidak memuat password awal. Jalankan worker antrean dengan `php artisan queue:work` dan atur `APP_URL` ke URL aplikasi yang dapat diakses customer agar tautan verifikasi mengarah ke domain yang benar.
 
 ### 5.2 Buku, kategori, dan kode PO
 
@@ -178,7 +178,7 @@ Jika harga total Excel tidak cocok dengan rumus, tampilkan keduanya dan minta ko
 
 ## 7. Alur Customer setelah Import
 
-1. Customer login. Customer baru memakai password awal, lalu diarahkan ke halaman wajib ganti password sebelum dashboard atau pesanan dapat diakses.
+1. Customer baru login dengan password awal, membuka tautan verifikasi di email, lalu mengganti password. Setelah berhasil, customer diarahkan ke Pesanan Saya.
 2. Customer lama tetap menggunakan kredensialnya. Tidak ada kewajiban mengganti password akibat import jika akunnya tidak dibuat oleh proses ini.
 3. Customer membuka daftar dan detail pesanan miliknya. Tampilkan label pesanan import, item, kode PO, ETA bulan/tahun, status pesanan, status pembayaran, dan status pengiriman secara terpisah.
 4. Rincian tagihan menampilkan harga, qty, diskon, total buku, DP informasional, pembayaran historis, pelunasan dari saldo, ongkir, dan sisa tagihan.
@@ -188,7 +188,7 @@ Jika harga total Excel tidak cocok dengan rumus, tampilkan keduanya dan minta ko
 8. Server memeriksa kembali ongkir sebelum mendebit saldo. Jika tarif berubah, customer memilih ulang layanan pengiriman. Jika tagihan nol saat pemilihan disimpan, pesanan langsung lunas tanpa transaksi wallet.
 9. Debit saldo, transaksi pembayaran, dan status lunas dicatat bersama. Pesanan tetap processing sampai admin melanjutkan pemenuhan.
 
-Middleware wajib ganti password harus melindungi akses server, bukan sekadar menyembunyikan menu. Tetap izinkan halaman/aksi perubahan password dan logout. Perubahan password yang berhasil mencabut penanda wajib ganti; alur reset password perlu menangani penanda tersebut secara konsisten setelah password baru yang valid disimpan.
+Server memblokir akses pesanan milik akun baru sampai email terverifikasi dan password awal diganti. Customer dapat keluar selama proses berlangsung. Perubahan password yang berhasil mencabut penanda wajib ganti. Alur reset password juga mencabut penanda setelah password baru yang valid disimpan.
 
 ## 8. Pengiriman dan Penyesuaian Saldo oleh Admin
 
@@ -282,7 +282,7 @@ Audit pula perubahan ongkir admin, status pembayaran manual, booking shipment, p
 | Master/snapshot  | Judul sama menggunakan satu master; PO/ETA pertama berlaku pada master baru; master existing dan snapshot order lain tidak berubah.            |
 | Nullable         | SKU, ISBN, penulis, dimensi kosong diterima di alur yang disesuaikan tanpa nilai fiktif.                                                       |
 | Nominal          | Dua contoh DP dan contoh dua baris pada bagian 6 benar; diskon hanya sekali; mismatch harga total diblokir; nominal menggunakan presisi eksak. |
-| Akun             | Email existing digunakan kembali tanpa reset; akun baru ter-hash dan wajib ganti password; endpoint order terblokir sebelum penggantian.       |
+| Akun             | Akun existing digunakan kembali tanpa reset. Akun baru menerima satu email verifikasi dan wajib mengganti password awal sebelum mengakses pesanan. |
 | Stok             | Import, pelunasan, dan pembatalan import tidak menciptakan stok keluar/masuk tanpa transaksi stok asal.                                        |
 | Ongkir           | Satu order memakai berat gabungan snapshot; cart tidak memengaruhi tarif; belum dipilih bukan gratis; tarif browser palsu ditolak.             |
 | Pembayaran | Saldo cukup menghasilkan satu debit, saldo kurang atau tarif berubah tidak didebit, tagihan nol lunas otomatis. |
@@ -308,7 +308,7 @@ Bagian ini bukan persetujuan bisnis. Keputusan berikut perlu dikunci sebelum men
 1. Kunci format template dan keputusan pada bagian 13; audit schema/model existing serta buat fixture contoh dari workbook tanpa mengubah file sumber pengguna.
 2. Tambahkan migration kompatibel, penanda asal, snapshot yang kurang, data pembayaran, serta kontrak resource/tipe. Pertahankan perilaku default pesanan website.
 3. Implementasikan pembacaan Excel, draf, koreksi, grouping, validasi, deduplikasi master, commit transaksional, dan halaman hasil import.
-4. Tambahkan pembuatan customer dan kewajiban ganti password, lalu uji akses akun baru maupun lama.
+4. Tambahkan pembuatan customer, verifikasi email, dan kewajiban ganti password, lalu uji akses akun baru maupun lama.
 5. Implementasikan tarif dari snapshot order, pemilihan pengiriman, pelunasan wallet yang idempoten dan penyesuaian saldo admin.
 6. Sesuaikan detail/daftar order, filter PO/ETA, status, pembatalan/inventory/refund guard, dan pemenuhan pesanan tanpa mengubah checkout wallet.
 7. Jalankan seluruh kriteria penerimaan, dokumentasikan hasil dan celah validasi, lalu lakukan deployment melalui migration normal setelah backup dan pemeriksaan kompatibilitas.

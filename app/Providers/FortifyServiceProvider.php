@@ -4,12 +4,18 @@ namespace App\Providers;
 
 use App\Actions\Fortify\CreateNewUser;
 use App\Actions\Fortify\ResetUserPassword;
+use App\Enums\UserRole;
+use App\Http\Controllers\Settings\VerifyCustomerEmailController;
 use App\Http\Responses\RoleAwareLoginResponse;
 use App\Http\Responses\RoleAwareRedirectAsIntended;
 use App\Http\Responses\RoleAwareRegisterResponse;
 use App\Http\Responses\RoleAwareVerifyEmailResponse;
+use App\Models\User;
+use Illuminate\Auth\Events\Login;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
 use Illuminate\Support\Str;
@@ -20,6 +26,7 @@ use Laravel\Fortify\Contracts\RegisterResponse as RegisterResponseContract;
 use Laravel\Fortify\Contracts\VerifyEmailResponse as VerifyEmailResponseContract;
 use Laravel\Fortify\Features;
 use Laravel\Fortify\Fortify;
+use Laravel\Fortify\Http\Controllers\VerifyEmailController;
 use Laravel\Fortify\Http\Responses\RedirectAsIntended;
 
 class FortifyServiceProvider extends ServiceProvider
@@ -33,6 +40,7 @@ class FortifyServiceProvider extends ServiceProvider
         $this->app->singleton(RegisterResponseContract::class, RoleAwareRegisterResponse::class);
         $this->app->singleton(VerifyEmailResponseContract::class, RoleAwareVerifyEmailResponse::class);
         $this->app->bind(RedirectAsIntended::class, RoleAwareRedirectAsIntended::class);
+        $this->app->bind(VerifyEmailController::class, VerifyCustomerEmailController::class);
     }
 
     /**
@@ -43,6 +51,14 @@ class FortifyServiceProvider extends ServiceProvider
         $this->configureActions();
         $this->configureViews();
         $this->configureRateLimiting();
+
+        Event::listen(Login::class, function (Login $event): void {
+            if ($event->guard === 'web' && $event->user instanceof User
+                && $event->user->role === UserRole::Customer && request()->hasSession()) {
+                // Bind the session to the password even if another session activates the account before the next request.
+                request()->session()->put('password_hash_web', Auth::guard('web')->hashPasswordForCookie($event->user->getAuthPassword()));
+            }
+        });
     }
 
     /**
@@ -76,6 +92,8 @@ class FortifyServiceProvider extends ServiceProvider
 
         Fortify::verifyEmailView(fn (Request $request) => Inertia::render('auth/verify-email', [
             'status' => $request->session()->get('status'),
+            'email' => $request->user()->email,
+            'mustChangePassword' => $request->user()->must_change_password,
         ]));
 
         Fortify::registerView(fn () => Inertia::render('auth/register', [
@@ -92,6 +110,9 @@ class FortifyServiceProvider extends ServiceProvider
      */
     private function configureRateLimiting(): void
     {
+        RateLimiter::for('email-verification', fn (Request $request) => Limit::perMinute(6)
+            ->by($request->route()->getName().':'.$request->user()->getAuthIdentifier()));
+
         RateLimiter::for('two-factor', function (Request $request) {
             return Limit::perMinute(5)->by($request->session()->get('login.id'));
         });

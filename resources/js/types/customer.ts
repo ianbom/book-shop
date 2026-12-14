@@ -34,6 +34,17 @@ export interface CustomerBook {
     primary_image: CustomerBookImage | null;
 }
 
+export type BookInformation = Pick<
+    CustomerBook,
+    'id' | 'title' | 'isbn' | 'description' | 'preorder_estimated_date'
+> & {
+    author: string | null;
+    sale_type: CustomerBook['sale_type'] | null;
+    pre_order_code: Pick<CustomerPreOrderCode, 'code'> | null;
+    categories: Pick<CustomerCategory, 'id' | 'name'>[];
+    images: Pick<CustomerBookImage, 'id' | 'url' | 'alt_text'>[];
+};
+
 export interface CatalogFilters {
     search: string;
     categories: string[];

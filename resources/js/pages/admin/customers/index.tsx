@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import { Head, Link, router, useForm } from '@inertiajs/react';
 import {
     CalendarDays,
@@ -25,6 +25,7 @@ import {
     DialogTitle,
 } from '@/components/ui/dialog';
 import InputError from '@/components/input-error';
+import PasswordInput from '@/components/password-input';
 import { exactRupiah, formatDate } from '@/lib/format';
 import admin from '@/routes/admin';
 import type { Customer, Paginated } from '@/types/admin';
@@ -45,11 +46,66 @@ type Props = { customers: Paginated<Customer>; filters: Filters };
 const selectClass =
     'border-input bg-background focus:border-ring focus:ring-ring/20 h-10 rounded-md border px-3 text-sm outline-none focus:ring-4';
 
+const emptyEdit = {
+    email: '',
+    password: '',
+    password_confirmation: '',
+    current_password: '',
+};
+
+const editFields = [
+    { name: 'email', label: 'Email', autoComplete: 'off' },
+    {
+        name: 'password',
+        label: 'Password baru (opsional)',
+        autoComplete: 'new-password',
+    },
+    {
+        name: 'password_confirmation',
+        label: 'Konfirmasi password baru',
+        autoComplete: 'new-password',
+    },
+    {
+        name: 'current_password',
+        label: 'Password admin',
+        autoComplete: 'current-password',
+    },
+] as const;
+
 export default function CustomersIndex({ customers, filters }: Props) {
     const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(
         null,
     );
     const adjustment = useForm({ direction: 'credit', amount: '', reason: '' });
+    const [editingCustomer, setEditingCustomer] = useState<Customer | null>(
+        null,
+    );
+    const editTrigger = useRef<HTMLButtonElement>(null);
+    const searchInput = useRef<HTMLInputElement>(null);
+    const savingCustomer = useRef(false);
+    const edit = useForm(emptyEdit);
+
+    const closeEdit = () => {
+        edit.resetAndClearErrors();
+        setEditingCustomer(null);
+    };
+
+    const updateCustomer = (event: FormEvent<HTMLFormElement>) => {
+        event.preventDefault();
+        if (!editingCustomer || savingCustomer.current) return;
+
+        edit.patch(admin.customers.update.url(editingCustomer.id), {
+            preserveScroll: true,
+            onStart: () => {
+                savingCustomer.current = true;
+            },
+            onSuccess: closeEdit,
+            onFinish: () => {
+                savingCustomer.current = false;
+            },
+        });
+    };
+
     const adjustWallet = (event: FormEvent<HTMLFormElement>) => {
         event.preventDefault();
         if (!selectedCustomer) return;
@@ -104,6 +160,7 @@ export default function CustomersIndex({ customers, filters }: Props) {
                                     Nama / Email / Telepon
                                 </span>
                                 <Input
+                                    ref={searchInput}
                                     name="search"
                                     defaultValue={filters.search ?? ''}
                                     placeholder="Cari customer"
@@ -280,7 +337,28 @@ export default function CustomersIndex({ customers, filters }: Props) {
                                                     customer.created_at,
                                                 )}
                                             </td>
-                                            <td className="px-4 py-3.5 text-right">
+                                            <td className="px-4 py-3.5 text-right whitespace-nowrap">
+                                                <Button
+                                                    type="button"
+                                                    variant="outline"
+                                                    size="sm"
+                                                    className="mr-2 h-11 sm:h-8"
+                                                    aria-label={`Edit ${customer.name}, ${customer.email}`}
+                                                    onClick={(event) => {
+                                                        editTrigger.current =
+                                                            event.currentTarget;
+                                                        edit.setData({
+                                                            ...emptyEdit,
+                                                            email: customer.email,
+                                                        });
+                                                        edit.clearErrors();
+                                                        setEditingCustomer(
+                                                            customer,
+                                                        );
+                                                    }}
+                                                >
+                                                    Edit
+                                                </Button>
                                                 <Button
                                                     variant="outline"
                                                     size="sm"
@@ -335,6 +413,108 @@ export default function CustomersIndex({ customers, filters }: Props) {
                     </CardContent>
                 </Card>
             </AdminListLayout>
+            <Dialog
+                open={editingCustomer !== null}
+                onOpenChange={(open) => {
+                    if (!open && !savingCustomer.current) closeEdit();
+                }}
+            >
+                <DialogContent
+                    className="max-h-[calc(100dvh-2rem)] overflow-y-auto"
+                    onCloseAutoFocus={(event) => {
+                        event.preventDefault();
+                        const trigger = editTrigger.current;
+                        (trigger?.isConnected
+                            ? trigger
+                            : searchInput.current
+                        )?.focus({
+                            preventScroll: true,
+                        });
+                    }}
+                >
+                    <DialogHeader>
+                        <DialogTitle>Edit Customer</DialogTitle>
+                        <DialogDescription className="break-words">
+                            {editingCustomer?.name}. Perubahan email memerlukan
+                            verifikasi ulang.
+                        </DialogDescription>
+                    </DialogHeader>
+                    <form onSubmit={updateCustomer} className="space-y-4">
+                        {editFields.map(({ name, label, autoComplete }) => {
+                            const id = `edit-customer-${name}`;
+                            const error = edit.errors[name];
+                            const field = {
+                                id,
+                                name,
+                                autoComplete,
+                                value: edit.data[name],
+                                onChange: (
+                                    event: React.ChangeEvent<HTMLInputElement>,
+                                ) => edit.setData(name, event.target.value),
+                                readOnly: edit.processing,
+                                'aria-invalid': Boolean(error),
+                                'aria-describedby': error
+                                    ? `${id}-error`
+                                    : undefined,
+                            };
+
+                            return (
+                                <div key={name} className="grid gap-2">
+                                    <label
+                                        htmlFor={id}
+                                        className="text-sm font-medium"
+                                    >
+                                        {label}
+                                    </label>
+                                    {name === 'email' ? (
+                                        <Input
+                                            {...field}
+                                            type="email"
+                                            required
+                                            maxLength={150}
+                                        />
+                                    ) : (
+                                        <PasswordInput
+                                            {...field}
+                                            required={
+                                                name === 'current_password' ||
+                                                (name ===
+                                                    'password_confirmation' &&
+                                                    Boolean(edit.data.password))
+                                            }
+                                        />
+                                    )}
+                                    <InputError
+                                        id={`${id}-error`}
+                                        role="alert"
+                                        message={error}
+                                    />
+                                </div>
+                            );
+                        })}
+                        <DialogFooter>
+                            <Button
+                                type="button"
+                                variant="outline"
+                                className="h-11 sm:h-9"
+                                disabled={edit.processing}
+                                onClick={closeEdit}
+                            >
+                                Batal
+                            </Button>
+                            <Button
+                                type="submit"
+                                className="h-11 sm:h-9"
+                                disabled={edit.processing}
+                            >
+                                {edit.processing
+                                    ? 'Menyimpan...'
+                                    : 'Simpan perubahan'}
+                            </Button>
+                        </DialogFooter>
+                    </form>
+                </DialogContent>
+            </Dialog>
             <Dialog
                 open={selectedCustomer !== null}
                 onOpenChange={(open) => {

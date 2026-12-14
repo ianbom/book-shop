@@ -1,5 +1,6 @@
 import { useForm } from '@inertiajs/react';
 import { useEffect } from 'react';
+import type { ReactNode } from 'react';
 import { ShoppingCart } from 'lucide-react';
 import { BookImageGallery } from '@/components/customer/books/book-image-gallery';
 import { BookPreOrderDetails } from '@/components/customer/books/book-preorder-details';
@@ -12,7 +13,7 @@ import {
     DialogTitle,
 } from '@/components/ui/dialog';
 import { rupiah } from '@/lib/format';
-import type { CustomerBook } from '@/types';
+import type { BookInformation, CustomerBook } from '@/types';
 
 interface BookDetailDialogProps {
     book: CustomerBook | null;
@@ -28,12 +29,70 @@ export function BookDetailDialog({ book, onClose }: BookDetailDialogProps) {
     }, [book?.id]);
 
     return (
-        <Dialog
-            open={Boolean(book)}
-            onOpenChange={(open) => !open && !form.processing && onClose()}
+        <BookInformationDialog
+            book={book}
+            onClose={() => !form.processing && onClose()}
+            price={book ? rupiah(book.price) : ''}
+            stock={book?.stock}
         >
             {book && (
-                <DialogContent className="border-border max-h-[90vh] w-[94vw] max-w-[94vw] overflow-hidden rounded-none border p-0 shadow-2xl sm:max-w-4xl md:max-w-5xl lg:max-w-6xl">
+                <div className="border-border bg-background/95 sticky bottom-0 -mx-4 mt-4 border-t px-4 pt-3 pb-1 backdrop-blur-xs sm:-mx-6 sm:px-6 md:static md:mx-0 md:border-t md:bg-transparent md:px-0 md:pt-4 md:pb-0 md:backdrop-blur-none">
+                    <Button
+                        size="lg"
+                        disabled={book.stock <= 0 || form.processing}
+                        onClick={() =>
+                            form.post('/cart/items', {
+                                preserveScroll: true,
+                            })
+                        }
+                        className="h-10 w-full rounded-none text-xs font-bold tracking-wider uppercase sm:h-11"
+                    >
+                        <ShoppingCart className="size-4" />{' '}
+                        {form.processing
+                            ? 'Menambahkan...'
+                            : 'Masukkan ke Keranjang'}
+                    </Button>
+                    {form.errors.book_id && (
+                        <p
+                            role="alert"
+                            className="text-destructive mt-2 text-xs"
+                        >
+                            {form.errors.book_id}
+                        </p>
+                    )}
+                </div>
+            )}
+        </BookInformationDialog>
+    );
+}
+
+export function BookInformationDialog({
+    book,
+    price,
+    priceLabel,
+    stock,
+    onClose,
+    onCloseAutoFocus,
+    children,
+}: {
+    book: BookInformation | null;
+    price: string;
+    priceLabel?: string;
+    stock?: number;
+    onClose: () => void;
+    onCloseAutoFocus?: (event: Event) => void;
+    children?: ReactNode;
+}) {
+    return (
+        <Dialog
+            open={Boolean(book)}
+            onOpenChange={(open) => !open && onClose()}
+        >
+            {book && (
+                <DialogContent
+                    onCloseAutoFocus={onCloseAutoFocus}
+                    className="border-border max-h-[90vh] w-[94vw] max-w-[94vw] overflow-hidden rounded-none border p-0 shadow-2xl sm:max-w-4xl md:max-w-5xl lg:max-w-6xl"
+                >
                     <DialogHeader className="sr-only">
                         <DialogTitle>{book.title}</DialogTitle>
                         <DialogDescription>
@@ -44,7 +103,7 @@ export function BookDetailDialog({ book, onClose }: BookDetailDialogProps) {
                         {/* Left Column: Image Gallery */}
                         <div className="bg-muted/40 border-border flex shrink-0 flex-col items-center justify-center border-b p-4 sm:p-6 md:border-r md:border-b-0 lg:p-8">
                             <div className="w-full max-w-[200px] sm:max-w-[260px] md:max-w-[320px]">
-                                <BookImageGallery book={book} />
+                                <BookImageGallery key={book.id} book={book} />
                             </div>
                         </div>
 
@@ -75,27 +134,30 @@ export function BookDetailDialog({ book, onClose }: BookDetailDialogProps) {
                             <p className="text-muted-foreground mt-1 text-xs sm:text-sm">
                                 Penulis:{' '}
                                 <span className="text-foreground font-medium">
-                                    {book.author}
+                                    {book.author || '-'}
                                 </span>
                             </p>
                             <BookPreOrderDetails book={book} />
 
                             {/* Price & Stock status */}
                             <div className="border-border mt-3.5 flex flex-wrap items-baseline gap-3 border-y py-3 sm:mt-4 sm:gap-4">
-                                <span className="text-foreground font-heading text-2xl font-bold tracking-tight sm:text-3xl">
-                                    {rupiah(book.price)}
-                                </span>
-                                <span
-                                    className={`border px-2 py-0.5 text-[11px] font-semibold sm:text-xs ${
-                                        book.stock > 0
-                                            ? 'border-black'
-                                            : 'border-black'
-                                    }`}
-                                >
-                                    {book.stock > 0
-                                        ? `Stok Tersedia (${book.stock})`
-                                        : 'Stok Habis'}
-                                </span>
+                                <div>
+                                    {priceLabel && (
+                                        <p className="text-muted-foreground text-xs">
+                                            {priceLabel}
+                                        </p>
+                                    )}
+                                    <span className="text-foreground font-heading text-2xl font-bold tracking-tight sm:text-3xl">
+                                        {price}
+                                    </span>
+                                </div>
+                                {stock !== undefined && (
+                                    <span className="border border-black px-2 py-0.5 text-[11px] font-semibold sm:text-xs">
+                                        {stock > 0
+                                            ? `Stok Tersedia (${stock})`
+                                            : 'Stok Habis'}
+                                    </span>
+                                )}
                             </div>
 
                             {/* Meta info / specs */}
@@ -129,34 +191,7 @@ export function BookDetailDialog({ book, onClose }: BookDetailDialogProps) {
                                 </p>
                             </div>
 
-                            {/* Action Button */}
-                            <div className="border-border bg-background/95 sticky bottom-0 -mx-4 mt-4 border-t px-4 pt-3 pb-1 backdrop-blur-xs sm:-mx-6 sm:px-6 md:static md:mx-0 md:border-t md:bg-transparent md:px-0 md:pt-4 md:pb-0 md:backdrop-blur-none">
-                                <Button
-                                    size="lg"
-                                    disabled={
-                                        book.stock <= 0 || form.processing
-                                    }
-                                    onClick={() =>
-                                        form.post('/cart/items', {
-                                            preserveScroll: true,
-                                        })
-                                    }
-                                    className="h-10 w-full rounded-none text-xs font-bold tracking-wider uppercase sm:h-11"
-                                >
-                                    <ShoppingCart className="size-4" />{' '}
-                                    {form.processing
-                                        ? 'Menambahkan...'
-                                        : 'Masukkan ke Keranjang'}
-                                </Button>
-                                {form.errors.book_id && (
-                                    <p
-                                        role="alert"
-                                        className="text-destructive mt-2 text-xs"
-                                    >
-                                        {form.errors.book_id}
-                                    </p>
-                                )}
-                            </div>
+                            {children}
                         </div>
                     </div>
                 </DialogContent>

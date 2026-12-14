@@ -27,9 +27,6 @@ yarn-error.log
 /.nova
 /.vscode
 /.zed
-.omx/
-.omx-state-locks/
-.omx-state-locks.identity.json
 .codex/*
 !.codex/agents/
 !.codex/agents/**

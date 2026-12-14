@@ -2,86 +2,153 @@
 
 use App\Actions\Fortify\ResetUserPassword;
 use App\Models\User;
+use App\Notifications\VerifyCustomerEmail;
+use Illuminate\Auth\Events\Verified;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Facades\URL;
 use Illuminate\Validation\ValidationException;
+use Inertia\Testing\AssertableInertia as Assert;
 use Tests\TestCase;
 
 uses(TestCase::class, RefreshDatabase::class);
 
 function importedPasswordUser(): User
 {
-    $user = User::factory()->create(['role' => 'customer', 'password' => 'customer123', 'email_verified_at' => null]);
+    $user = User::factory()->unverified()->create(['role' => 'customer', 'password' => 'customer123']);
     $user->forceFill(['must_change_password' => true])->save();
 
     return $user;
 }
 
-it('redirects initial login to mandatory password change', function () {
+function importedVerificationLink(User $user): string
+{
+    return URL::temporarySignedRoute('verification.verify', now()->addHour(), [
+        'id' => $user->id, 'hash' => sha1($user->email),
+    ]);
+}
+
+function importedPasswordInput(string $password = 'another-password'): array
+{
+    return ['current_password' => 'customer123', 'password' => $password, 'password_confirmation' => $password];
+}
+
+it('directs pending logins to verification and resumes a link opened before login', function () {
     $user = importedPasswordUser();
     $this->post('/login', ['email' => $user->email, 'password' => 'customer123'])
-        ->assertRedirect('/change-password');
+        ->assertRedirect(route('verification.notice'))
+        ->assertSessionHas('password_hash_web');
+    $this->post('/logout');
+
+    $link = importedVerificationLink($user);
+    $this->get($link)->assertRedirect(route('login'));
+    $this->post('/login', ['email' => $user->email, 'password' => 'customer123'])
+        ->assertRedirect($link);
+    $this->get($link)->assertRedirect(route('password.change'));
 });
 
-it('blocks account and enrollment routes until the password changes', function () {
-    $this->withoutVite()->actingAs(importedPasswordUser());
-    foreach (['/customer/dashboard/orders', '/customer/dashboard/carts', '/settings/profile', '/settings/security'] as $url) {
-        $this->get($url)->assertRedirect('/change-password');
+it('blocks access, email changes and password changes before the signed link', function () {
+    Notification::fake();
+    $user = importedPasswordUser();
+    $user->wallet()->create(['balance' => 100000]);
+    $this->withoutVite()->actingAs($user);
+    foreach (['/customer/dashboard/orders', '/customer/dashboard/carts', '/settings/profile', '/settings/security', '/change-password'] as $url) {
+        $this->get($url)->assertRedirect(route('verification.notice'));
     }
-    $this->postJson('/user/passkeys', [])->assertForbidden()->assertJsonPath('code', 'password_change_required');
-    $this->getJson('/api/user')->assertForbidden()->assertJsonPath('code', 'password_change_required');
-    $this->get('/change-password')->assertOk();
+    $this->postJson('/user/passkeys', [])->assertForbidden()->assertJsonPath('code', 'email_verification_required');
+    $this->getJson('/api/user')->assertForbidden()->assertJsonPath('code', 'email_verification_required');
+    $this->patch(route('profile.update'), ['email' => 'other@example.test', 'name' => 'Other'])
+        ->assertRedirect(route('verification.notice'));
+    $this->put('/change-password', importedPasswordInput())->assertRedirect(route('verification.notice'));
+    $this->get(route('verification.notice'))->assertInertia(fn (Assert $page) => $page
+        ->where('email', $user->email)
+        ->where('mustChangePassword', true)
+        ->where('walletBalance', null));
+    $this->from(route('verification.notice'))->post(route('verification.send'))
+        ->assertRedirect(route('verification.notice'))->assertSessionHas('status', 'verification-link-sent');
+    Notification::assertSentTo($user, VerifyCustomerEmail::class);
+    $this->assertSame($user->email, $user->fresh()->email);
+    $this->assertFalse($user->fresh()->hasVerifiedEmail());
     $this->post('/logout')->assertRedirect();
     $this->assertGuest();
 });
 
-it('validates and changes the password without email verification', function () {
+it('activates the account only after the verified session saves a new password', function () {
+    Event::fake([Verified::class]);
     $user = importedPasswordUser();
-    $this->actingAs($user)->put('/change-password', ['current_password' => 'wrong', 'password' => 'another-password', 'password_confirmation' => 'another-password'])
-        ->assertSessionHasErrors('current_password');
-    $this->put('/change-password', ['current_password' => 'customer123', 'password' => 'customer123', 'password_confirmation' => 'customer123'])
-        ->assertSessionHasErrors('password');
-    expect($user->fresh()->must_change_password)->toBeTrue();
-    $this->put('/change-password', ['current_password' => 'customer123', 'password' => 'another-password', 'password_confirmation' => 'another-password'])
-        ->assertSessionHasNoErrors()->assertRedirect('/');
-    expect($user->fresh()->must_change_password)->toBeFalse()->and(Hash::check('another-password', $user->fresh()->password))->toBeTrue()
-        ->and($user->fresh()->email_verified_at)->toBeNull();
-    $this->withoutVite()->get('/customer/dashboard/orders')->assertOk();
+    $this->withoutVite()->actingAs($user)->get(importedVerificationLink($user))->assertRedirect(route('password.change'));
+    expect($user->fresh()->hasVerifiedEmail())->toBeFalse();
+    Event::assertNotDispatched(Verified::class);
+    $this->get('/customer/dashboard/orders')->assertRedirect(route('password.change'));
+    $this->get('/change-password')->assertOk();
+    $this->put('/change-password', [...importedPasswordInput(), 'current_password' => 'wrong'])->assertSessionHasErrors('current_password');
+    $this->put('/change-password', importedPasswordInput('customer123'))->assertSessionHasErrors('password');
+    $this->put('/change-password', [...importedPasswordInput(), 'password_confirmation' => 'different'])->assertSessionHasErrors('password');
+
+    $this->put('/change-password', importedPasswordInput())
+        ->assertSessionHasNoErrors()->assertSessionMissing('import_email_verification')
+        ->assertRedirect(route('customer.dashboard.orders.index'));
+    $updated = $user->fresh();
+    expect($updated->must_change_password)->toBeFalse()
+        ->and($updated->hasVerifiedEmail())->toBeTrue()
+        ->and(Hash::check('another-password', $updated->password))->toBeTrue()
+        ->and($updated->remember_token)->not->toBe($user->remember_token);
+    Event::assertDispatchedTimes(Verified::class, 1);
+    $this->get('/customer/dashboard/orders')->assertOk();
 });
 
-it('does not force existing customers and clears the flag after a valid reset', function () {
-    $this->withoutVite()->actingAs(User::factory()->create(['role' => 'customer']))->get('/customer/dashboard/orders')->assertOk();
+it('rejects a different customer link, tampering, and an expired proof', function () {
     $user = importedPasswordUser();
-    app(ResetUserPassword::class)->reset($user, ['password' => 'reset-password', 'password_confirmation' => 'reset-password']);
-    expect($user->fresh()->must_change_password)->toBeFalse()->and(Hash::check('reset-password', $user->fresh()->password))->toBeTrue();
+    $other = importedPasswordUser();
+    $link = importedVerificationLink($user);
+    $this->actingAs($other)->get($link)->assertForbidden();
+    $this->flushSession();
+    $this->actingAs($user)->get($link.'&extra=1')->assertForbidden();
+
+    $this->get($link)->assertRedirect(route('password.change'));
+    $this->travel(61)->minutes();
+    $this->get($link)->assertForbidden();
+    $this->put('/change-password', importedPasswordInput())->assertRedirect(route('verification.notice'));
+    expect($user->fresh()->hasVerifiedEmail())->toBeFalse();
 });
 
-it('rejects the current password during a forced reset', function () {
+it('revokes a separate session that signed in using the initial password', function () {
+    config(['session.driver' => 'database']);
+    $this->withoutVite();
     $user = importedPasswordUser();
-    $user->forceFill(['password' => 'previous-password'])->save();
-    expect(fn () => app(ResetUserPassword::class)->reset($user, ['password' => 'previous-password', 'password_confirmation' => 'previous-password']))
-        ->toThrow(ValidationException::class);
-    expect($user->fresh()->must_change_password)->toBeTrue();
+    $credentials = ['email' => $user->email, 'password' => 'customer123'];
+    $cookie = config('session.cookie');
+    $secondLogin = $this->post('/login', $credentials)->assertRedirect(route('verification.notice'));
+    $secondSessionCookie = $secondLogin->getCookie($cookie, false)->getValue();
+    $this->flushSession();
+    Auth::forgetGuards();
+
+    $this->post('/login', $credentials)->assertRedirect(route('verification.notice'));
+    $this->get(importedVerificationLink($user))->assertRedirect(route('password.change'));
+    $this->put('/change-password', importedPasswordInput())->assertRedirect(route('customer.dashboard.orders.index'));
+    $this->get('/customer/dashboard/orders')->assertOk();
+
+    $this->flushSession();
+    Auth::forgetGuards();
+    $this->withUnencryptedCookie($cookie, $secondSessionCookie)->get('/customer/dashboard/wallets')->assertRedirect(route('login'));
+    $this->assertGuest();
 });
 
-it('requires matching confirmation before clearing the mandatory flag', function () {
+it('keeps activation separate from password recovery', function () {
     $user = importedPasswordUser();
-    $this->actingAs($user)->put('/change-password', ['current_password' => 'customer123', 'password' => 'another-password', 'password_confirmation' => 'different-password'])
-        ->assertSessionHasErrors('password');
-    expect($user->fresh()->must_change_password)->toBeTrue()->and(Hash::check('customer123', $user->fresh()->password))->toBeTrue();
+    expect(fn () => app(ResetUserPassword::class)->reset($user, importedPasswordInput()))->toThrow(ValidationException::class);
+    expect($user->fresh()->must_change_password)->toBeTrue()
+        ->and($user->fresh()->hasVerifiedEmail())->toBeFalse();
 });
 
 it('throttles mandatory password changes', function () {
-    $this->actingAs(importedPasswordUser());
+    $user = importedPasswordUser();
+    $this->actingAs($user)->get(importedVerificationLink($user))->assertRedirect(route('password.change'));
     for ($attempt = 0; $attempt < 6; $attempt++) {
         $this->put('/change-password', [])->assertSessionHasErrors();
     }
     $this->put('/change-password', [])->assertStatus(429);
-});
-
-it('rejects the initial password during a forced reset', function () {
-    $user = importedPasswordUser();
-    expect(fn () => app(ResetUserPassword::class)->reset($user, ['password' => 'customer123', 'password_confirmation' => 'customer123']))
-        ->toThrow(ValidationException::class);
-    expect($user->fresh()->must_change_password)->toBeTrue();
 });

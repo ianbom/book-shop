@@ -36,17 +36,21 @@ class HandleInertiaRequests extends Middleware
      */
     public function share(Request $request): array
     {
+        $user = $request->user();
+        $canAccessCustomerData = $user?->role === UserRole::Customer
+            && $user->hasVerifiedEmail() && ! $user->must_change_password;
+
         return [
             ...parent::share($request),
             'name' => config('app.name'),
             'auth' => [
-                'user' => $request->user(),
+                'user' => $user?->must_change_password ? $user->only(['id', 'name', 'email', 'role', 'email_verified_at']) : $user,
             ],
-            'cartCount' => fn () => $request->user()?->role === UserRole::Customer
-                ? (int) ($request->user()->cart()->withSum('items', 'quantity')->first()?->items_sum_quantity ?? 0)
+            'cartCount' => fn () => $canAccessCustomerData
+                ? (int) ($user->cart()->withSum('items', 'quantity')->first()?->items_sum_quantity ?? 0)
                 : 0,
-            'walletBalance' => fn () => $request->user()?->role === UserRole::Customer
-                ? (string) ($request->user()->wallet()->value('balance') ?? '0.00')
+            'walletBalance' => fn () => $canAccessCustomerData
+                ? (string) ($user->wallet()->value('balance') ?? '0.00')
                 : null,
             'sidebarOpen' => ! $request->hasCookie('sidebar_state') || $request->cookie('sidebar_state') === 'true',
         ];

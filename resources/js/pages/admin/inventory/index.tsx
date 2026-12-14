@@ -1,5 +1,5 @@
-import { FormEvent, useState } from 'react';
-import { Head, Link, router, useForm } from '@inertiajs/react';
+import { Head, Link, router } from '@inertiajs/react';
+import { useState } from 'react';
 import {
     ChevronRight,
     History,
@@ -9,22 +9,16 @@ import {
     SlidersHorizontal,
     Warehouse,
 } from 'lucide-react';
+import { StockAdjustmentDialog } from '@/components/admin/inventory/stock-adjustment-dialog';
+import type { StockAdjustmentSelection } from '@/components/admin/inventory/stock-adjustment-dialog';
 import { Pagination } from '@/components/admin/shared/pagination';
 import { StatusBadge } from '@/components/admin/shared/status-badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
-import {
-    Dialog,
-    DialogContent,
-    DialogHeader,
-    DialogTitle,
-} from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import { Textarea } from '@/components/ui/textarea';
 import { formatDate } from '@/lib/format';
 import admin from '@/routes/admin';
-import type { Book, Paginated, StockMovementType } from '@/types/admin';
+import type { Book, Paginated } from '@/types/admin';
 
 export default function InventoryIndex({
     books,
@@ -33,32 +27,9 @@ export default function InventoryIndex({
     books: Paginated<Book>;
     filters: { search?: string };
 }) {
-    const [selected, setSelected] = useState<Book | null>(null);
-    const form = useForm<{
-        book_id: number;
-        type: Extract<StockMovementType, 'adjustment_in' | 'adjustment_out'>;
-        quantity: number;
-        note: string;
-    }>({ book_id: 0, type: 'adjustment_in', quantity: 1, note: '' });
-    const open = (book: Book) => {
-        setSelected(book);
-        form.setData({
-            book_id: book.id,
-            type: 'adjustment_in',
-            quantity: 1,
-            note: '',
-        });
-    };
-    const submit = (event: FormEvent) => {
-        event.preventDefault();
-        form.post(admin.inventory.adjustments.store.url(), {
-            preserveScroll: true,
-            onSuccess: () => {
-                setSelected(null);
-                form.reset();
-            },
-        });
-    };
+    const [selected, setSelected] = useState<StockAdjustmentSelection | null>(
+        null,
+    );
 
     return (
         <>
@@ -251,8 +222,15 @@ export default function InventoryIndex({
                                                     <Button
                                                         variant="outline"
                                                         size="sm"
-                                                        onClick={() =>
-                                                            open(book)
+                                                        type="button"
+                                                        aria-haspopup="dialog"
+                                                        aria-label={`Sesuaikan stok ${book.title}`}
+                                                        onClick={(event) =>
+                                                            setSelected({
+                                                                book,
+                                                                trigger:
+                                                                    event.currentTarget,
+                                                            })
                                                         }
                                                     >
                                                         <SlidersHorizontal className="mr-2 size-4" />
@@ -283,75 +261,12 @@ export default function InventoryIndex({
                     </CardContent>
                 </Card>
             </main>
-            <Dialog
-                open={selected !== null}
-                onOpenChange={(open) => !open && setSelected(null)}
-            >
-                <DialogContent>
-                    <DialogHeader>
-                        <DialogTitle>Sesuaikan Stok</DialogTitle>
-                    </DialogHeader>
-                    <p className="text-muted-foreground text-sm">
-                        {selected?.title} · stok {selected?.stock}
-                    </p>
-                    <form onSubmit={submit} className="space-y-4">
-                        <div className="grid gap-2">
-                            <Label htmlFor="type">Tipe</Label>
-                            <select
-                                id="type"
-                                className="bg-background h-10 rounded-md border px-3 text-sm"
-                                value={form.data.type}
-                                onChange={(event) =>
-                                    form.setData(
-                                        'type',
-                                        event.target
-                                            .value as typeof form.data.type,
-                                    )
-                                }
-                            >
-                                <option value="adjustment_in">
-                                    Stok Masuk
-                                </option>
-                                <option value="adjustment_out">
-                                    Stok Keluar
-                                </option>
-                            </select>
-                        </div>
-                        <div className="grid gap-2">
-                            <Label htmlFor="quantity">Jumlah</Label>
-                            <Input
-                                id="quantity"
-                                type="number"
-                                min="1"
-                                value={form.data.quantity}
-                                onChange={(event) =>
-                                    form.setData(
-                                        'quantity',
-                                        Number(event.target.value),
-                                    )
-                                }
-                                required
-                            />
-                            <p className="text-destructive text-sm">
-                                {form.errors.quantity}
-                            </p>
-                        </div>
-                        <div className="grid gap-2">
-                            <Label htmlFor="note">Catatan</Label>
-                            <Textarea
-                                id="note"
-                                value={form.data.note}
-                                onChange={(event) =>
-                                    form.setData('note', event.target.value)
-                                }
-                            />
-                        </div>
-                        <Button className="w-full" disabled={form.processing}>
-                            Simpan Penyesuaian
-                        </Button>
-                    </form>
-                </DialogContent>
-            </Dialog>
+            {selected && (
+                <StockAdjustmentDialog
+                    selection={selected}
+                    onClose={() => setSelected(null)}
+                />
+            )}
         </>
     );
 }

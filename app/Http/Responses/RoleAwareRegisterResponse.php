@@ -14,6 +14,6 @@ class RoleAwareRegisterResponse implements RegisterResponse
 
         return $request->wantsJson()
             ? new JsonResponse('', 201)
-            : redirect()->route('home');
+            : redirect()->route('verification.notice');
     }
 }

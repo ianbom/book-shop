@@ -14,6 +14,9 @@ import {
     SlidersHorizontal,
     Tags,
 } from 'lucide-react';
+import { useState } from 'react';
+import { StockAdjustmentDialog } from '@/components/admin/inventory/stock-adjustment-dialog';
+import type { StockAdjustmentSelection } from '@/components/admin/inventory/stock-adjustment-dialog';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -40,6 +43,9 @@ export default function BooksIndex({
         direction: 'asc' | 'desc';
     };
 }) {
+    const [selected, setSelected] = useState<StockAdjustmentSelection | null>(
+        null,
+    );
     const categoryData = Array.isArray(categories)
         ? categories
         : categories.data;
@@ -251,7 +257,18 @@ export default function BooksIndex({
                                         {sortHeader('price', 'Harga')}
                                         {sortHeader('stock', 'Stok')}
                                         <th className="px-4 py-4">Status</th>
-                                        <th className="px-4 py-4" />
+                                        <th
+                                            scope="col"
+                                            className="px-4 py-4 text-right whitespace-nowrap"
+                                        >
+                                            Manajemen Stok
+                                        </th>
+                                        <th
+                                            scope="col"
+                                            className="px-4 py-4 text-right"
+                                        >
+                                            Aksi
+                                        </th>
                                     </tr>
                                 </thead>
                                 <tbody className="divide-border/80 divide-y bg-white">
@@ -329,6 +346,24 @@ export default function BooksIndex({
                                             </td>
                                             <td className="px-4 py-3.5 text-right">
                                                 <Button
+                                                    type="button"
+                                                    variant="outline"
+                                                    size="sm"
+                                                    aria-haspopup="dialog"
+                                                    aria-label={`Sesuaikan stok ${book.title}`}
+                                                    onClick={(event) =>
+                                                        setSelected({
+                                                            book,
+                                                            trigger:
+                                                                event.currentTarget,
+                                                        })
+                                                    }
+                                                >
+                                                    Sesuaikan
+                                                </Button>
+                                            </td>
+                                            <td className="px-4 py-3.5 text-right">
+                                                <Button
                                                     asChild
                                                     size="sm"
                                                     variant="ghost"
@@ -365,6 +400,12 @@ export default function BooksIndex({
                     </CardContent>
                 </Card>
             </main>
+            {selected && (
+                <StockAdjustmentDialog
+                    selection={selected}
+                    onClose={() => setSelected(null)}
+                />
+            )}
         </>
     );
 }

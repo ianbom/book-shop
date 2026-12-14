@@ -1,7 +1,14 @@
 import { formatMonthYear } from '@/lib/format';
-import type { CustomerBook } from '@/types';
+import type { BookInformation } from '@/types';
 
-export function BookPreOrderDetails({ book }: { book: CustomerBook }) {
+export function BookPreOrderDetails({
+    book,
+}: {
+    book: Pick<
+        BookInformation,
+        'sale_type' | 'preorder_estimated_date' | 'pre_order_code'
+    >;
+}) {
     if (book.sale_type !== 'preorder') return null;
 
     return (

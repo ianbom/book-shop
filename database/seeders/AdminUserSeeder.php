@@ -19,6 +19,7 @@ class AdminUserSeeder extends Seeder
             'name' => config('admin.name'),
             'email' => config('admin.email'),
             'password' => config('admin.password'),
+            'verified_at' => now(),
         ];
 
         if (array_filter($values) === []) {

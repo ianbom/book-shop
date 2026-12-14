@@ -51,11 +51,41 @@ class OrderController extends Controller
             'items',
             'items.book' => fn ($query) => $query->withTrashed(),
             'items.book.images' => fn ($query) => $query->orderByDesc('is_primary')->orderBy('sort_order'),
+            'items.book.categories:id,name',
             'shippingAddress', 'voucher:id,code,name',
             'statusHistories' => fn ($query) => $query->orderByDesc('created_at')->orderByDesc('id'),
             'walletTransactions', 'shipments.items.orderItem',
             'shipments.statusHistories' => fn ($query) => $query->orderBy('occurred_at')->orderBy('created_at'),
         ])->whereKey($order->id)->firstOrFail();
+
+        $items = [];
+        foreach ($order->items as $item) {
+            $book = $item->book;
+            $images = $book?->images->map(fn ($image) => [
+                'id' => $image->id,
+                'url' => Storage::disk('public')->url($image->image_path),
+                'alt_text' => $image->alt_text,
+            ])->all() ?? [];
+
+            $items[] = [
+                'id' => $item->id,
+                'name' => $item->name, 'author' => $item->author, 'isbn' => $item->isbn,
+                'description' => filled($item->description) ? $item->description : $book?->description,
+                'images' => $images,
+                'categories' => $book?->categories->map(fn ($category) => [
+                    'id' => $category->id,
+                    'name' => $category->name,
+                ])->all() ?? [],
+                'quantity' => $item->quantity, 'value' => $item->value, 'subtotal' => $item->subtotal,
+                'sale_type' => $item->sale_type?->value,
+                'pre_order_code' => $item->pre_order_code,
+                'line_discount' => $item->line_discount,
+                'historical_dp' => $item->historical_dp,
+                'historical_paid' => $item->historical_paid,
+                'preorder_estimated_date' => $item->preorder_estimated_date?->toDateString(),
+                'primary_image' => $images[0] ?? null,
+            ];
+        }
 
         return Inertia::render('customer/dashboard/orders/show', ['order' => [
             'id' => $order->id, 'order_code' => $order->order_code,
@@ -66,24 +96,7 @@ class OrderController extends Controller
             'shipping_cost' => $order->shipping_cost, 'total' => $order->total,
             'wallet_amount' => $order->wallet_amount, 'customer_note' => $order->customer_note,
             'created_at' => $order->created_at?->toISOString(),
-            'items' => $order->items->map(function ($item) {
-                $image = $item->book?->images->firstWhere('is_primary') ?? $item->book?->images->first();
-
-                return [
-                    'name' => $item->name, 'author' => $item->author, 'isbn' => $item->isbn,
-                    'quantity' => $item->quantity, 'value' => $item->value, 'subtotal' => $item->subtotal,
-                    'sale_type' => $item->sale_type?->value,
-                    'pre_order_code' => $item->pre_order_code,
-                    'line_discount' => $item->line_discount,
-                    'historical_dp' => $item->historical_dp,
-                    'historical_paid' => $item->historical_paid,
-                    'preorder_estimated_date' => $item->preorder_estimated_date?->toDateString(),
-                    'primary_image' => $image ? [
-                        'url' => Storage::disk('public')->url($image->image_path),
-                        'alt_text' => $image->alt_text,
-                    ] : null,
-                ];
-            }),
+            'items' => $items,
             'shipping_address' => $order->shippingAddress ? [
                 'recipient_name' => $order->shippingAddress->destination_contact_name,
                 'phone' => $order->shippingAddress->destination_contact_phone,

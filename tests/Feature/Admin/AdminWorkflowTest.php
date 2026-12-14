@@ -250,6 +250,36 @@ class AdminWorkflowTest extends TestCase
         $this->assertDatabaseCount('book_stock_movements', 0);
     }
 
+    public function test_stock_adjustment_returns_to_the_filtered_books_page_with_updated_stock(): void
+    {
+        $admin = $this->admin();
+        $book = Book::factory()->create(['title' => 'Buku Stok Uji', 'stock' => 2]);
+        $index = route('admin.books.index', ['search' => 'Buku Stok Uji', 'sort' => 'stock', 'direction' => 'asc', 'page' => 1]);
+
+        $this->actingAs($admin)->from($index)->post(route('admin.inventory.adjustments.store'), [
+            'book_id' => $book->id,
+            'type' => StockMovementType::AdjustmentIn->value,
+            'quantity' => '3',
+            'note' => 'Stok tambahan',
+        ])->assertRedirect($index);
+
+        $this->get($index)->assertInertia(fn (Assert $page) => $page
+            ->where('books.data.0.id', $book->id)
+            ->where('books.data.0.stock', 5)
+            ->where('filters.search', 'Buku Stok Uji')
+            ->where('filters.sort', 'stock'));
+
+        $this->assertDatabaseHas('book_stock_movements', [
+            'book_id' => $book->id,
+            'changed_by' => $admin->id,
+            'type' => StockMovementType::AdjustmentIn->value,
+            'quantity' => 3,
+            'stock_before' => 2,
+            'stock_after' => 5,
+            'note' => 'Stok tambahan',
+        ]);
+    }
+
     public function test_cancellation_restores_order_stock_once(): void
     {
         $admin = $this->admin();

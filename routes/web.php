@@ -107,6 +107,7 @@ Route::middleware(['auth', 'verified'])->group(function () {
         Route::get('orders', [OrderController::class, 'index'])->name('orders.index');
         Route::get('customers', [CustomerController::class, 'index'])->name('customers.index');
         Route::get('customers/{customer}', [CustomerController::class, 'show'])->name('customers.show');
+        Route::patch('customers/{customer}', [CustomerController::class, 'update'])->middleware('throttle:10,1,customer-credentials')->name('customers.update');
         Route::patch('customers/{customer}/wallet', [CustomerController::class, 'adjustWallet'])->name('customers.wallet.adjust');
         Route::get('shipments', [ShipmentController::class, 'index'])->name('shipments.index');
         Route::get('top-ups', [WalletTopupController::class, 'index'])->name('top-ups.index');
