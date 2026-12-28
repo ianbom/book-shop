@@ -173,7 +173,7 @@ export default function Home({
                             {
                                 title: 'Pilihan Keluarga',
                                 desc: 'Bacaan untuk momen hangat bersama keluarga.',
-                                image: '/dashboard-image/header-sidebar.png',
+                                image: '/logo.webp',
                                 tone: 'bg-warning/10',
                             },
                         ].map((item, index) => (

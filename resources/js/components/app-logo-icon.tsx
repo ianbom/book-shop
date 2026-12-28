@@ -9,9 +9,9 @@ export default function AppLogoIcon({
     return (
         <img
             {...props}
-            src="/wonderbok.webp"
+            src="/logo.webp"
             alt={alt}
-            className={cn('object-cover object-top', className)}
+            className={cn('object-contain', className)}
         />
     );
 }

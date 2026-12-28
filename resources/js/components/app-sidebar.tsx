@@ -15,6 +15,7 @@ import {
     UserRound,
     Wallet,
 } from 'lucide-react';
+import AppLogoIcon from '@/components/app-logo-icon';
 import { NavMain } from '@/components/nav-main';
 import type { NavMainItem } from '@/components/nav-main';
 import {
@@ -171,10 +172,9 @@ export function AppSidebar({ role }: { role?: 'admin' | 'customer' }) {
                                 href={isAdmin ? admin.dashboard() : '/'}
                                 prefetch
                             >
-                                <img
-                                    src="/dashboard-image/header-sidebar.png"
+                                <AppLogoIcon
                                     alt="Wonder Prince Library"
-                                    className="h-20 w-full object-contain group-data-[collapsible=icon]:size-10"
+                                    className="h-20 w-full group-data-[collapsible=icon]:size-10"
                                 />
                             </Link>
                         </SidebarMenuButton>

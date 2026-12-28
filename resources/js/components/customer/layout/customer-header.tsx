@@ -1,6 +1,7 @@
 import { Link, router, usePage } from '@inertiajs/react';
 import { FormEvent, useEffect, useState } from 'react';
-import { Menu, Search, ShoppingCart, Sparkles, UserRound } from 'lucide-react';
+import { Menu, Search, ShoppingCart, UserRound } from 'lucide-react';
+import AppLogoIcon from '@/components/app-logo-icon';
 import { Button } from '@/components/ui/button';
 import {
     Sheet,
@@ -19,23 +20,14 @@ const navigation = [
     { label: 'Katalog Buku', href: '/books' },
 ];
 
-function Brand({ logoSrc }: { logoSrc: string }) {
+function Brand() {
     return (
         <Link
             href="/"
             className="flex shrink-0 items-center gap-2.5"
             aria-label="Wonder Prince Library, beranda"
         >
-            <span className="relative grid size-10 shrink-0 place-items-center">
-                <img
-                    src={logoSrc}
-                    alt=""
-                    className="absolute size-full rounded-full object-cover object-top"
-                />
-                <span className="bg-background/75 text-warning absolute right-0 bottom-0 grid size-4 place-items-center rounded-full">
-                    <Sparkles className="size-3" />
-                </span>
-            </span>
+            <AppLogoIcon className="size-10 shrink-0" />
             <span className="leading-none">
                 <span className="font-heading text-foreground block max-w-40 text-sm leading-tight font-bold tracking-tight sm:max-w-none sm:text-xl">
                     Wonder Prince Library
@@ -48,7 +40,7 @@ function Brand({ logoSrc }: { logoSrc: string }) {
     );
 }
 
-export function CustomerHeader({ logoSrc }: { logoSrc: string }) {
+export function CustomerHeader() {
     const page = usePage<{ cartCount: number }>();
     const currentPath = page.url.split('?')[0];
     const user = page.props.auth.user;
@@ -80,7 +72,7 @@ export function CustomerHeader({ logoSrc }: { logoSrc: string }) {
     return (
         <header className="border-border bg-background/95 sticky top-0 z-40 border-b shadow-[0_2px_12px_rgba(36,79,128,0.06)] backdrop-blur">
             <SectionContainer className="flex min-h-[66px] items-center gap-3 py-2 lg:min-h-[70px] lg:gap-5">
-                <Brand logoSrc={logoSrc} />
+                <Brand />
                 <nav
                     className="text-foreground ml-auto hidden items-center gap-4 text-[11px] font-semibold lg:flex xl:gap-6"
                     aria-label="Navigasi utama"
@@ -167,7 +159,7 @@ export function CustomerHeader({ logoSrc }: { logoSrc: string }) {
                     <SheetContent side="right" className="w-[320px] px-6">
                         <SheetHeader className="border-b px-0 py-5 text-left">
                             <SheetTitle>
-                                <Brand logoSrc={logoSrc} />
+                                <Brand />
                             </SheetTitle>
                         </SheetHeader>
                         {user?.role !== 'admin' && (
