@@ -5,3 +5,7 @@ DO NOT STOP TO ASK "SHOULD I PROCEED?" — PROCEED. DO NOT WAIT FOR CONFIRMATION
 IF BLOCKED, TRY AN ALTERNATIVE APPROACH. ONLY ASK WHEN TRULY AMBIGUOUS OR DESTRUCTIVE.
 USE CODEX NATIVE SUBAGENTS FOR INDEPENDENT PARALLEL SUBTASKS WHEN THAT IMPROVES THROUGHPUT.
 <!-- END AUTONOMY DIRECTIVE -->
+
+## Workflow BMAD
+
+Gunakan `$bmad` untuk memilih workflow inisialisasi atau pengembangan yang sesuai. Gunakan bahasa Indonesia untuk komunikasi dan artefak proyek. Ikuti [Init.md](Init.md) untuk setup Codex dan [konfigurasi BMAD](_bmad/config.toml) untuk lokasi artefak kerja.
