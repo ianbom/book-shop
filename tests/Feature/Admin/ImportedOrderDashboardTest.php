@@ -7,6 +7,7 @@ use App\Enums\WalletTransactionType;
 use App\Models\Order;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Http;
 use Inertia\Testing\AssertableInertia as Assert;
 use Tests\TestCase;
@@ -79,7 +80,7 @@ class ImportedOrderDashboardTest extends TestCase
 
     public function test_website_trend_and_statuses_ignore_import_dates_but_recent_orders_identify_source(): void
     {
-        $this->travelTo(now()->startOfDay()->addHours(12));
+        $this->travelTo(Carbon::parse('2026-01-10 12:00:00'));
         $customer = User::factory()->create(['role' => 'customer']);
         Order::factory()->create(['user_id' => $customer->id, 'order_code' => 'WEB-NOW', 'status' => 'pending']);
         Order::factory()->create(['user_id' => $customer->id, 'created_at' => now()->subDays(9), 'status' => 'completed']);
@@ -89,10 +90,9 @@ class ImportedOrderDashboardTest extends TestCase
         foreach ([7, 30] as $period) {
             $this->get(route('admin.dashboard', ['period' => $period]))
                 ->assertOk()->assertInertia(fn (Assert $page) => $page
-                ->where('trend.total', $period === 7 ? 1 : 2)
-                ->where('trend.previous_total', $period === 7 ? 1 : 0)
-                ->has('trend.days', $period)
-                ->where('trend.days.'.($period - 1).'.count', 1)
+                ->where('trend.total', 2)
+                ->has('trend.months', 12)
+                ->where('trend.months.11', ['month' => '2026-01', 'count' => 2])
                 ->where('statusCounts.0.count', 1)
                 ->where('statusCounts.5.count', $period === 7 ? 0 : 1)
                 ->where('recentOrders', fn ($orders) => collect($orders)->contains(fn ($order) => $order['order_code'] === 'IMP-NOW' && $order['source'] === 'imported')

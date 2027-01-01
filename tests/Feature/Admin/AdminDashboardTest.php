@@ -15,6 +15,7 @@ use App\Models\Voucher;
 use App\Models\VoucherUsage;
 use App\Models\WalletTopup;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
 use Inertia\Testing\AssertableInertia as Assert;
 use Tests\TestCase;
 
@@ -94,8 +95,6 @@ class AdminDashboardTest extends TestCase
                 ->where('finance.book_spend', '100000.00')
                 ->where('finance.shipping_spend', '10000.00')
                 ->where('finance.voucher_discounts', '5000.00')
-                ->where('trend.total', 2)
-                ->where('trend.previous_total', 0)
                 ->where('statusCounts.0.status', 'pending')
                 ->where('statusCounts.0.count', 1)
                 ->where('statusCounts.6.count', 1)
@@ -103,13 +102,17 @@ class AdminDashboardTest extends TestCase
                 ->has('actions.low_stock_books', 1));
     }
 
-    public function test_order_trend_includes_empty_days_and_compares_the_previous_matching_period(): void
+    public function test_order_trend_groups_website_orders_by_calendar_month_regardless_of_status_period(): void
     {
+        $this->travelTo(Carbon::parse('2026-01-10 12:00:00'));
         $admin = User::factory()->create(['role' => UserRole::Admin]);
         $customer = User::factory()->create(['role' => UserRole::Customer]);
         foreach ([
             ['ORD-TREND-NOW', OrderStatus::Pending, now()],
-            ['ORD-TREND-PREVIOUS', OrderStatus::Completed, now()->subDays(9)],
+            ['ORD-TREND-JAN', OrderStatus::Completed, Carbon::parse('2026-01-01 00:00:00')],
+            ['ORD-TREND-DEC', OrderStatus::Completed, Carbon::parse('2025-12-31 23:59:59')],
+            ['ORD-TREND-START', OrderStatus::Completed, Carbon::parse('2025-02-01 00:00:00')],
+            ['ORD-TREND-OLD', OrderStatus::Completed, Carbon::parse('2025-01-31 23:59:59')],
         ] as [$code, $status, $createdAt]) {
             $order = Order::create([
                 'order_code' => $code, 'user_id' => $customer->id,
@@ -119,19 +122,19 @@ class AdminDashboardTest extends TestCase
             $order->forceFill(['created_at' => $createdAt, 'updated_at' => $createdAt])->save();
         }
 
-        $this->actingAs($admin)->get(route('admin.dashboard', ['period' => 7]))
-            ->assertInertia(fn (Assert $page) => $page
-                ->where('trend.total', 1)
-                ->where('trend.previous_total', 1)
-                ->has('trend.days', 7)
-                ->where('statusCounts.5.count', 0));
-
-        $this->get(route('admin.dashboard', ['period' => 30]))
-            ->assertInertia(fn (Assert $page) => $page
-                ->where('trend.total', 2)
-                ->where('trend.previous_total', 0)
-                ->has('trend.days', 30)
-                ->where('statusCounts.5.count', 1));
+        $this->actingAs($admin);
+        foreach ([7 => '2026-01-04', 30 => '2025-12-12'] as $period => $statusStart) {
+            $this->get(route('admin.dashboard', ['period' => $period]))
+                ->assertInertia(fn (Assert $page) => $page
+                    ->where('trend.total', 4)
+                    ->has('trend.months', 12)
+                    ->where('trend.months.0', ['month' => '2025-02', 'count' => 1])
+                    ->where('trend.months.1', ['month' => '2025-03', 'count' => 0])
+                    ->where('trend.months.10', ['month' => '2025-12', 'count' => 1])
+                    ->where('trend.months.11', ['month' => '2026-01', 'count' => 2])
+                    ->where('statusRange', ['from' => $statusStart, 'to' => '2026-01-10'])
+                    ->where('statusCounts.5.count', $period === 7 ? 0 : 2));
+        }
     }
 
     public function test_dashboard_rejects_non_admins_and_invalid_periods(): void
@@ -145,7 +148,7 @@ class AdminDashboardTest extends TestCase
             ->assertSessionHasErrors('period');
     }
 
-    public function test_empty_dashboard_has_zero_finances_and_a_complete_daily_axis(): void
+    public function test_empty_dashboard_has_zero_finances_and_a_complete_monthly_axis(): void
     {
         $this->actingAs(User::factory()->create(['role' => UserRole::Admin]))
             ->get(route('admin.dashboard'))
@@ -156,7 +159,8 @@ class AdminDashboardTest extends TestCase
                 ->where('finance.book_spend', '0.00')
                 ->where('finance.shipping_spend', '0.00')
                 ->where('trend.total', 0)
-                ->has('trend.days', 30)
+                ->has('trend.months', 12)
+                ->where('trend.months', fn ($months) => collect($months)->every(fn ($month) => $month['count'] === 0))
                 ->has('recentOrders', 0)
                 ->has('actions.low_stock_books', 0));
     }

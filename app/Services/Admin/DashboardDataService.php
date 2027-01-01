@@ -51,17 +51,15 @@ class DashboardDataService
         $processable = fn ($query) => $query->where(fn ($orders) => $orders->where('source', 'website')->orWhereIn('id', $readyImports));
         $pendingOrders = Order::query()->where('status', OrderStatus::Pending)->where($processable)->count();
 
-        $daily = DB::table('orders')->where('source', 'website')->whereBetween('created_at', [$start, $end])
-            ->selectRaw('DATE(created_at) AS day, COUNT(*) AS total')
-            ->groupByRaw('DATE(created_at)')->pluck('total', 'day');
-        $days = [];
-        for ($offset = 0; $offset < $period; $offset++) {
-            $date = $start->copy()->addDays($offset)->toDateString();
-            $days[] = ['date' => $date, 'count' => (int) ($daily[$date] ?? 0)];
+        $trendStart = $today->copy()->startOfMonth()->subMonths(11);
+        $monthlyTotals = DB::table('orders')->where('source', 'website')->whereBetween('created_at', [$trendStart, $end])
+            ->selectRaw('SUBSTR(created_at, 1, 7) AS month, COUNT(*) AS total')
+            ->groupBy('month')->pluck('total', 'month');
+        $months = [];
+        for ($offset = 0; $offset < 12; $offset++) {
+            $month = $trendStart->copy()->addMonths($offset)->format('Y-m');
+            $months[] = ['month' => $month, 'count' => (int) ($monthlyTotals[$month] ?? 0)];
         }
-        $previousTotal = Order::query()->where('source', 'website')->whereBetween('created_at', [
-            $start->copy()->subDays($period), $start->copy()->subSecond(),
-        ])->count();
         $statusTotals = DB::table('orders')->where('source', 'website')->whereBetween('created_at', [$start, $end])
             ->selectRaw('status, COUNT(*) AS total')->groupBy('status')->pluck('total', 'status');
         $statuses = [
@@ -84,10 +82,10 @@ class DashboardDataService
             ],
             'finance' => $this->finance(),
             'trend' => [
-                'days' => $days,
-                'total' => array_sum(array_column($days, 'count')),
-                'previous_total' => $previousTotal,
+                'months' => $months,
+                'total' => array_sum(array_column($months, 'count')),
             ],
+            'statusRange' => ['from' => $start->toDateString(), 'to' => $end->toDateString()],
             'statusCounts' => array_map(fn (OrderStatus $status) => [
                 'status' => $status->value,
                 'count' => (int) ($statusTotals[$status->value] ?? 0),

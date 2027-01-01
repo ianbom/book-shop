@@ -1,9 +1,7 @@
 import { Head, Link, router } from '@inertiajs/react';
 import {
-    Activity,
     ArrowDownRight,
     ArrowRight,
-    ArrowUpRight,
     BookOpen,
     CalendarDays,
     CircleDollarSign,
@@ -20,7 +18,6 @@ import { formatDate, rupiah } from '@/lib/format';
 import admin from '@/routes/admin';
 import type { OrderStatus } from '@/types/admin';
 
-type Day = { date: string; count: number };
 type DashboardOrder = {
     id: number;
     order_code: string;
@@ -58,7 +55,8 @@ type DashboardProps = {
         imported_historical_paid: string;
         imported_wallet_paid: string;
     };
-    trend: { days: Day[]; total: number; previous_total: number };
+    trend: { months: { month: string; count: number }[]; total: number };
+    statusRange: { from: string; to: string };
     statusCounts: { status: OrderStatus; count: number }[];
     recentOrders: DashboardOrder[];
     actions: { low_stock_books: DashboardBook[] };
@@ -89,31 +87,26 @@ const exactRupiah = (value: string) => {
     const [whole, fraction = '00'] = value.split('.');
     return `Rp${whole.replace(/\B(?=(\d{3})+(?!\d))/g, '.')},${fraction}`;
 };
-const formatDay = (value: string) =>
-    new Intl.DateTimeFormat('id-ID', { day: 'numeric', month: 'short' }).format(
-        new Date(`${value}T00:00:00`),
-    );
+const monthFormatter = new Intl.DateTimeFormat('id-ID', {
+    month: 'short',
+    timeZone: 'UTC',
+});
 
 export default function Dashboard({
     period,
     operational,
     finance,
     trend,
+    statusRange,
     statusCounts,
     recentOrders,
     actions,
 }: DashboardProps) {
-    const maximum = Math.max(1, ...trend.days.map(({ count }) => count));
-    const chartPoints = trend.days.map((day, index) => ({
-        ...day,
-        x:
-            trend.days.length === 1
-                ? 400
-                : (index / (trend.days.length - 1)) * 800,
-        y: 178 - (day.count / maximum) * 146,
-    }));
-    const points = chartPoints.map(({ x, y }) => `${x},${y}`).join(' ');
-    const delta = trend.total - trend.previous_total;
+    const maximum = Math.max(1, ...trend.months.map(({ count }) => count));
+    const statusTotal = statusCounts.reduce(
+        (total, { count }) => total + count,
+        0,
+    );
     const labels = [
         {
             label: 'Saldo wallet customer',
@@ -161,14 +154,6 @@ export default function Dashboard({
             href: admin.inventory.index(),
         },
     ];
-    const dayLabels = trend.days.filter((_, index) =>
-        [
-            0,
-            Math.floor((trend.days.length - 1) / 2),
-            trend.days.length - 1,
-        ].includes(index),
-    );
-
     return (
         <>
             <Head title="Dashboard" />
@@ -327,143 +312,63 @@ export default function Dashboard({
                         aria-labelledby="order-trend-title"
                         className="min-w-0 rounded-2xl border bg-white p-5 sm:p-6"
                     >
-                        <div className="flex flex-wrap items-start justify-between gap-4">
-                            <div>
-                                <p className="text-muted-foreground flex items-center gap-2 text-xs font-semibold tracking-wide uppercase">
-                                    <Activity className="text-primary size-4" />{' '}
-                                    Aktivitas order
-                                </p>
-                                <h2
-                                    id="order-trend-title"
-                                    className="font-heading mt-1 text-xl font-bold"
-                                >
-                                    Tren pesanan website
-                                </h2>
-                                <p className="text-muted-foreground mt-1 text-sm">
-                                    {formatCount(trend.total)} order website
-                                    dalam {period} hari · tanpa import
-                                </p>
-                            </div>
-                            <div
-                                className="flex items-center gap-1 rounded-lg border p-1"
-                                aria-label="Rentang grafik"
-                            >
-                                {[7, 30].map((value) => (
-                                    <Button
-                                        key={value}
-                                        type="button"
-                                        size="sm"
-                                        variant={
-                                            period === value
-                                                ? 'default'
-                                                : 'ghost'
-                                        }
-                                        aria-pressed={period === value}
-                                        onClick={() =>
-                                            router.get(
-                                                admin.dashboard.url({
-                                                    query: { period: value },
-                                                }),
-                                                {},
-                                                {
-                                                    preserveScroll: true,
-                                                    replace: true,
-                                                },
-                                            )
-                                        }
+                        <h2
+                            id="order-trend-title"
+                            className="font-heading text-xl font-bold"
+                        >
+                            Tren pesanan website
+                        </h2>
+                        <p className="text-muted-foreground mt-1 text-sm">
+                            {formatCount(trend.total)} pesanan dalam 12 bulan
+                            terakhir · tanpa impor
+                        </p>
+                        <ul
+                            aria-label="Jumlah pesanan website per bulan"
+                            className="mt-4 grid grid-cols-12 gap-1 sm:gap-2"
+                        >
+                            {trend.months.map(({ month, count }) => {
+                                const label = monthFormatter.format(
+                                    new Date(`${month}-01`),
+                                );
+                                const details = `${label} ${month.slice(0, 4)}: ${formatCount(count)} pesanan`;
+
+                                return (
+                                    <li
+                                        key={month}
+                                        className="min-w-0 text-center"
+                                        title={details}
                                     >
-                                        {value} hari
-                                    </Button>
-                                ))}
-                            </div>
-                        </div>
-                        <div
-                            className="text-muted-foreground mt-3 flex items-center gap-1.5 text-xs"
-                            aria-live="polite"
-                        >
-                            {delta >= 0 ? (
-                                <ArrowUpRight className="size-4 text-emerald-600" />
-                            ) : (
-                                <ArrowDownRight className="size-4 text-rose-600" />
-                            )}
-                            <span className="text-foreground font-semibold">
-                                {delta > 0 ? '+' : ''}
-                                {formatCount(delta)}
-                            </span>
-                            <span>
-                                dibanding {period} hari sebelumnya (
-                                {formatCount(trend.previous_total)} order)
-                            </span>
-                        </div>
-                        <div
-                            className="mt-4"
-                            role="img"
-                            aria-label={`Grafik tren jumlah pesanan harian, ${period} hari terakhir`}
-                        >
-                            {trend.total > 0 ? (
-                                <svg
-                                    viewBox="0 0 800 210"
-                                    preserveAspectRatio="none"
-                                    className="h-52 w-full overflow-visible"
-                                    aria-hidden="true"
-                                >
-                                    {[32, 80, 128, 178].map((y) => (
-                                        <line
-                                            key={y}
-                                            x1="0"
-                                            x2="800"
-                                            y1={y}
-                                            y2={y}
-                                            stroke="currentColor"
-                                            className="text-border"
-                                            strokeDasharray="3 7"
-                                        />
-                                    ))}
-                                    <polyline
-                                        points={points}
-                                        fill="none"
-                                        stroke="var(--primary)"
-                                        strokeWidth="3"
-                                        strokeLinecap="round"
-                                        strokeLinejoin="round"
-                                        vectorEffect="non-scaling-stroke"
-                                    />
-                                    {chartPoints.map(
-                                        ({ date, count, x, y }) => (
-                                            <circle
-                                                key={date}
-                                                cx={x}
-                                                cy={y}
-                                                r="4"
-                                                fill="var(--primary)"
-                                                stroke="white"
-                                                strokeWidth="2"
-                                                vectorEffect="non-scaling-stroke"
+                                        <span className="sr-only">
+                                            {details}
+                                        </span>
+                                        <div
+                                            aria-hidden="true"
+                                            className="border-border/70 flex h-44 items-end justify-center border-b"
+                                        >
+                                            <div
+                                                style={{
+                                                    height: `${(count / maximum) * 85}%`,
+                                                }}
+                                                className="bg-primary relative w-full max-w-9 rounded-t-sm"
                                             >
-                                                <title>
-                                                    {formatDay(date)}: {count}{' '}
-                                                    order
-                                                </title>
-                                            </circle>
-                                        ),
-                                    )}
-                                </svg>
-                            ) : (
-                                <div className="text-muted-foreground bg-muted/40 flex h-52 items-center justify-center rounded-xl text-sm">
-                                    Belum ada pesanan pada rentang ini.
-                                </div>
-                            )}
-                        </div>
-                        <div className="text-muted-foreground flex justify-between text-xs">
-                            {dayLabels.map((day) => (
-                                <span key={day.date}>
-                                    {formatDay(day.date)}
-                                </span>
-                            ))}
-                        </div>
+                                                <span className="text-muted-foreground absolute inset-x-0 bottom-full truncate pb-1 text-[10px] tabular-nums sm:text-xs">
+                                                    {formatCount(count)}
+                                                </span>
+                                            </div>
+                                        </div>
+                                        <span
+                                            aria-hidden="true"
+                                            className="text-muted-foreground mt-1 block text-[10px] sm:text-xs"
+                                        >
+                                            {label}
+                                        </span>
+                                    </li>
+                                );
+                            })}
+                        </ul>
 
                         <div className="mt-7 border-t pt-5">
-                            <div className="mb-3 flex items-center justify-between gap-3">
+                            <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
                                 <div>
                                     <h3 className="font-semibold">
                                         Status order website
@@ -473,9 +378,41 @@ export default function Dashboard({
                                         terfilter.
                                     </p>
                                 </div>
-                                <span className="text-muted-foreground text-xs">
-                                    Periode {period} hari
-                                </span>
+                                <div
+                                    className="flex items-center gap-1 rounded-lg border p-1"
+                                    role="group"
+                                    aria-label="Periode status order"
+                                >
+                                    {[7, 30].map((value) => (
+                                        <Button
+                                            key={value}
+                                            type="button"
+                                            size="sm"
+                                            variant={
+                                                period === value
+                                                    ? 'default'
+                                                    : 'ghost'
+                                            }
+                                            aria-pressed={period === value}
+                                            onClick={() =>
+                                                router.get(
+                                                    admin.dashboard.url({
+                                                        query: {
+                                                            period: value,
+                                                        },
+                                                    }),
+                                                    {},
+                                                    {
+                                                        preserveScroll: true,
+                                                        replace: true,
+                                                    },
+                                                )
+                                            }
+                                        >
+                                            {value} hari
+                                        </Button>
+                                    ))}
+                                </div>
                             </div>
                             <div
                                 className="bg-muted flex h-3 overflow-hidden rounded-full"
@@ -490,14 +427,12 @@ export default function Dashboard({
                                                 query: {
                                                     status,
                                                     source: 'website',
-                                                    date_from:
-                                                        trend.days[0]?.date,
-                                                    date_to:
-                                                        trend.days.at(-1)?.date,
+                                                    date_from: statusRange.from,
+                                                    date_to: statusRange.to,
                                                 },
                                             })}
                                             style={{
-                                                width: `${(count / Math.max(trend.total, 1)) * 100}%`,
+                                                width: `${(count / statusTotal) * 100}%`,
                                             }}
                                             className={`${statusColors[status]} focus-visible:outline-primary transition-opacity hover:opacity-75 focus-visible:outline-2 focus-visible:outline-offset-2`}
                                             aria-label={`${statusLabels[status]}: ${formatCount(count)} order`}
@@ -513,9 +448,8 @@ export default function Dashboard({
                                             query: {
                                                 status,
                                                 source: 'website',
-                                                date_from: trend.days[0]?.date,
-                                                date_to:
-                                                    trend.days.at(-1)?.date,
+                                                date_from: statusRange.from,
+                                                date_to: statusRange.to,
                                             },
                                         })}
                                         className="group flex min-h-9 min-w-0 items-center gap-2 text-xs"
