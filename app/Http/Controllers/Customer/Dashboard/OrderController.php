@@ -31,14 +31,16 @@ class OrderController extends Controller
 
         $filters = $request->validate([
             'search' => ['nullable', 'string', 'max:100'],
-            'pre_order_code' => ['nullable', 'string', 'max:100'],
+            'order_code' => ['nullable', 'string', 'max:100'],
+            'eta' => ['nullable', 'date_format:Y-m'],
+            'book' => ['nullable', 'string', 'max:100'],
             'status' => ['nullable', Rule::enum(OrderStatus::class)],
             'payment' => ['nullable', Rule::enum(PaymentStatus::class)],
         ]);
 
         return Inertia::render('customer/dashboard/orders/index', [
             'orders' => $this->service->paginate($user, $filters),
-            'preOrderCodes' => $this->service->preOrderCodes($user),
+            'eta_months' => $this->service->etaMonths($user),
             'filters' => $filters,
         ]);
     }

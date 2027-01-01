@@ -6,11 +6,10 @@ use App\Enums\BookSaleType;
 use App\Enums\OrderStatus;
 use App\Enums\PaymentStatus;
 use App\Models\Order;
+use App\Models\OrderItem;
 use App\Models\User;
 use App\Services\Customer\OrderSettlementService;
-use Illuminate\Database\Query\Builder;
-use Illuminate\Database\Query\JoinClause;
-use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
 
@@ -19,25 +18,13 @@ class OrderListService
     public function __construct(private readonly OrderSettlementService $settlement) {}
 
     /** @return list<string> */
-    public function preOrderCodes(User $user): array
+    public function etaMonths(User $user): array
     {
-        return $this->orderPreOrderCodes($user)->where('code', '<>', '')
-            ->distinct()->orderBy('code')->pluck('code')->all();
-    }
-
-    private function orderPreOrderCodes(User $user): Builder
-    {
-        $items = DB::table('order_items')
-            ->join('orders', 'orders.id', '=', 'order_items.order_id')
-            ->leftJoin('books', 'books.id', '=', 'order_items.book_id')
-            ->leftJoin('pre_order_codes', fn (JoinClause $join) => $join
-                ->on('pre_order_codes.id', '=', 'books.pre_order_code_id')
-                ->where('orders.source', 'website'))
-            ->where('orders.user_id', $user->id)
-            ->where('order_items.sale_type', BookSaleType::Preorder->value)
-            ->selectRaw('order_items.order_id, COALESCE(order_items.pre_order_code, pre_order_codes.code) AS code');
-
-        return DB::query()->fromSub($items, 'order_codes');
+        return OrderItem::preorderEtas()
+            ->whereIn('order_id', $user->orders()->select('id'))
+            ->orderBy('eta')->pluck('eta')
+            ->map(fn (string $date) => substr($date, 0, 7))
+            ->unique()->values()->all();
     }
 
     /**
@@ -46,7 +33,9 @@ class OrderListService
      */
     public function paginate(User $user, array $filters): array
     {
-        $code = $filters['pre_order_code'] ?? null;
+        $code = $filters['order_code'] ?? null;
+        $book = $filters['book'] ?? null;
+        $eta = filled($filters['eta'] ?? null) ? Carbon::createFromFormat('!Y-m', $filters['eta']) : null;
         $paginator = Order::query()
             ->where('user_id', $user->id)
             ->with([
@@ -59,8 +48,9 @@ class OrderListService
             ->withMin(['items as preorder_estimated_date' => fn ($query) => $query->where('sale_type', BookSaleType::Preorder)], 'preorder_estimated_date')
             ->withCasts(['preorder_estimated_date' => 'date'])
             ->search($filters['search'] ?? null)
-            ->when(filled($code), fn ($orders) => $orders->whereIn('orders.id',
-                $this->orderPreOrderCodes($user)->where('code', $code)->select('order_id')))
+            ->when(filled($code), fn ($orders) => $orders->where('order_code', 'like', "%{$code}%"))
+            ->when(filled($book), fn ($orders) => $orders->whereHas('items', fn ($items) => $items->where('name', 'like', "%{$book}%")))
+            ->etaMonth($eta)
             ->status(OrderStatus::tryFrom($filters['status'] ?? ''))
             ->paymentStatus(PaymentStatus::tryFrom($filters['payment'] ?? ''))
             ->latest()

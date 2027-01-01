@@ -5,10 +5,9 @@ import {
     Package,
     Search,
     SlidersHorizontal,
-    Tag,
     XCircle,
 } from 'lucide-react';
-import { useState, type ComponentProps, type FormEvent } from 'react';
+import { useState, type FormEvent } from 'react';
 import { AdminListLayout } from '@/components/admin/shared/admin-list-layout';
 import { AdminListTabs } from '@/components/admin/shared/admin-list-tabs';
 import { Pagination } from '@/components/admin/shared/pagination';
@@ -23,6 +22,7 @@ import {
     DialogHeader,
     DialogTitle,
 } from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
 import {
     Sheet,
     SheetContent,
@@ -46,31 +46,81 @@ const orderDate = new Intl.DateTimeFormat('id-ID', {
 const tabs = [
     { label: 'Semua', value: '' },
     { label: 'Pending', value: 'pending' },
+    { label: 'Menunggu Preorder', value: 'waiting_preorder' },
+    { label: 'Diproses', value: 'processing' },
     { label: 'Packing', value: 'packing' },
     { label: 'Pengiriman', value: 'shipping' },
     { label: 'Selesai', value: 'completed' },
     { label: 'Dibatalkan', value: 'cancelled' },
 ];
 
-type Filters = Partial<Record<'pre_order_code' | 'status' | 'payment', string>>;
+type Filters = Partial<
+    Record<'order_code' | 'eta' | 'book' | 'status', string>
+>;
 
-function PreOrderCodeSelect({
-    codes,
-    ...props
-}: ComponentProps<'select'> & { codes: string[] }) {
+function OrderFilterFields({
+    filters,
+    etaMonths,
+}: {
+    filters: Filters;
+    etaMonths: string[];
+}) {
+    const selectClass =
+        'border-input bg-background focus-visible:ring-ring h-11 min-w-0 rounded-md border px-3 text-sm focus-visible:ring-2 md:h-10';
+
     return (
-        <select
-            {...props}
-            name="pre_order_code"
-            className="border-input bg-background focus-visible:ring-ring h-11 min-w-0 rounded-md border px-3 text-sm focus-visible:ring-2 md:h-10"
-        >
-            <option value="">Semua Kode PO</option>
-            {codes.map((code) => (
-                <option key={code} value={code}>
-                    {code}
-                </option>
-            ))}
-        </select>
+        <>
+            <label className="text-foreground grid min-w-0 gap-2 text-xs font-bold">
+                Kode Order
+                <Input
+                    name="order_code"
+                    defaultValue={filters.order_code ?? ''}
+                    placeholder="Cari kode order"
+                    maxLength={100}
+                    className="bg-background h-11 md:h-10"
+                />
+            </label>
+            <label className="text-foreground grid min-w-0 gap-2 text-xs font-bold">
+                ETA
+                <select
+                    name="eta"
+                    defaultValue={filters.eta ?? ''}
+                    className={selectClass}
+                >
+                    <option value="">Semua ETA</option>
+                    {etaMonths.map((month) => (
+                        <option key={month} value={month}>
+                            {formatMonthYear(`${month}-01`)}
+                        </option>
+                    ))}
+                </select>
+            </label>
+            <label className="text-foreground grid min-w-0 gap-2 text-xs font-bold">
+                Buku
+                <Input
+                    name="book"
+                    defaultValue={filters.book ?? ''}
+                    placeholder="Cari judul buku"
+                    maxLength={100}
+                    className="bg-background h-11 md:h-10"
+                />
+            </label>
+            <label className="text-foreground grid min-w-0 gap-2 text-xs font-bold">
+                Status
+                <select
+                    name="status"
+                    defaultValue={filters.status ?? ''}
+                    className={selectClass}
+                >
+                    <option value="">Semua Status</option>
+                    {tabs.slice(1).map((tab) => (
+                        <option key={tab.value} value={tab.value}>
+                            {tab.label}
+                        </option>
+                    ))}
+                </select>
+            </label>
+        </>
     );
 }
 
@@ -96,11 +146,11 @@ function SettlementBalance({
 
 export default function OrdersIndex({
     orders,
-    preOrderCodes,
+    eta_months: etaMonths,
     filters,
 }: {
     orders: CustomerDashboardPage<CustomerOrder>;
-    preOrderCodes: string[];
+    eta_months: string[];
     filters: Filters;
 }) {
     const [filterOpen, setFilterOpen] = useState(false);
@@ -126,14 +176,14 @@ export default function OrdersIndex({
         );
     };
 
-    const applyFilters = (changes: Filters) => {
+    const applyStatus = (status: string) => {
         router.get(
             url,
             {
-                pre_order_code: filters.pre_order_code ?? '',
-                status: filters.status ?? '',
-                payment: filters.payment ?? '',
-                ...changes,
+                order_code: filters.order_code ?? '',
+                eta: filters.eta ?? '',
+                book: filters.book ?? '',
+                status,
             },
             { preserveState: true, replace: true },
         );
@@ -161,29 +211,16 @@ export default function OrdersIndex({
                     </p>
                 </header>
                 <Sheet open={filterOpen} onOpenChange={setFilterOpen}>
-                    <div className="flex min-w-0 items-end gap-3">
-                        <label className="grid min-w-0 flex-1 gap-1 text-xs font-semibold">
-                            Kode PO
-                            <PreOrderCodeSelect
-                                codes={preOrderCodes}
-                                value={filters.pre_order_code ?? ''}
-                                onChange={(event) =>
-                                    applyFilters({
-                                        pre_order_code: event.target.value,
-                                    })
-                                }
-                            />
-                        </label>
-                        <SheetTrigger asChild>
-                            <Button
-                                type="button"
-                                variant="outline"
-                                className="h-11 shrink-0 rounded-lg bg-white text-xs"
-                            >
-                                <SlidersHorizontal aria-hidden="true" /> Filter
-                            </Button>
-                        </SheetTrigger>
-                    </div>
+                    <SheetTrigger asChild>
+                        <Button
+                            type="button"
+                            variant="outline"
+                            className="h-11 self-start rounded-lg bg-white text-xs"
+                        >
+                            <SlidersHorizontal aria-hidden="true" /> Filter
+                            Pesanan
+                        </Button>
+                    </SheetTrigger>
                     <SheetContent
                         side="bottom"
                         className="max-h-[85dvh] overflow-y-auto rounded-t-2xl pb-[env(safe-area-inset-bottom)] [&>button]:top-1 [&>button]:right-1 [&>button]:size-11 [&>button]:p-3.5"
@@ -191,7 +228,8 @@ export default function OrdersIndex({
                         <SheetHeader>
                             <SheetTitle>Filter Pesanan</SheetTitle>
                             <SheetDescription>
-                                Pilih status pesanan dan pembayaran.
+                                Cari pesanan berdasarkan kode, ETA, buku, atau
+                                status.
                             </SheetDescription>
                         </SheetHeader>
                         <form
@@ -199,44 +237,10 @@ export default function OrdersIndex({
                             onSubmit={submit}
                             className="grid gap-4 px-4 pb-6"
                         >
-                            <input
-                                type="hidden"
-                                name="pre_order_code"
-                                value={filters.pre_order_code ?? ''}
+                            <OrderFilterFields
+                                filters={filters}
+                                etaMonths={etaMonths}
                             />
-                            <label className="grid gap-2 text-sm font-semibold">
-                                Status Pesanan
-                                <select
-                                    name="status"
-                                    defaultValue={filters.status ?? ''}
-                                    className="border-input bg-background focus-visible:ring-ring h-11 min-w-0 rounded-md border px-3 text-sm focus-visible:ring-2"
-                                >
-                                    <option value="">Semua Status</option>
-                                    {tabs.slice(1).map((tab) => (
-                                        <option
-                                            key={tab.value}
-                                            value={tab.value}
-                                        >
-                                            {tab.label}
-                                        </option>
-                                    ))}
-                                </select>
-                            </label>
-                            <label className="grid gap-2 text-sm font-semibold">
-                                Pembayaran
-                                <select
-                                    name="payment"
-                                    defaultValue={filters.payment ?? ''}
-                                    className="border-input bg-background focus-visible:ring-ring h-11 min-w-0 rounded-md border px-3 text-sm focus-visible:ring-2"
-                                >
-                                    <option value="">Semua</option>
-                                    <option value="unpaid">
-                                        Belum Dibayar
-                                    </option>
-                                    <option value="paid">Dibayar</option>
-                                    <option value="rejected">Ditolak</option>
-                                </select>
-                            </label>
                             <Button type="submit" className="h-11">
                                 Terapkan Filter
                             </Button>
@@ -265,7 +269,7 @@ export default function OrdersIndex({
                                     : 'outline'
                             }
                             aria-pressed={(filters.status ?? '') === tab.value}
-                            onClick={() => applyFilters({ status: tab.value })}
+                            onClick={() => applyStatus(tab.value)}
                             className="h-11 shrink-0 rounded-lg px-3 text-[11px]"
                         >
                             {tab.label}
@@ -470,63 +474,14 @@ export default function OrdersIndex({
                     <Card className="border-border/90 shadow-sm">
                         <CardContent className="py-3 sm:py-1">
                             <form
+                                key={JSON.stringify(filters)}
                                 onSubmit={submit}
-                                className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_1fr_1fr_auto_auto] xl:items-end"
+                                className="grid gap-4 md:grid-cols-2 xl:grid-cols-[repeat(4,minmax(0,1fr))_auto_auto] xl:items-end"
                             >
-                                <label className="text-foreground grid gap-2 text-xs font-bold">
-                                    <span className="flex items-center gap-2">
-                                        <Tag className="text-primary size-4" />{' '}
-                                        Kode PO
-                                    </span>
-                                    <PreOrderCodeSelect
-                                        key={filters.pre_order_code ?? ''}
-                                        codes={preOrderCodes}
-                                        defaultValue={
-                                            filters.pre_order_code ?? ''
-                                        }
-                                    />
-                                </label>
-                                <label className="text-foreground grid gap-2 text-xs font-bold">
-                                    <span className="flex items-center gap-2">
-                                        <Package className="text-primary size-4" />{' '}
-                                        Status Pesanan
-                                    </span>
-                                    <select
-                                        name="status"
-                                        defaultValue={filters.status ?? ''}
-                                        className="border-input bg-background focus:border-ring focus:ring-ring/20 h-10 rounded-md border px-3 text-sm outline-none focus:ring-4"
-                                    >
-                                        <option value="">Semua Status</option>
-                                        {tabs.slice(1).map((tab) => (
-                                            <option
-                                                key={tab.value}
-                                                value={tab.value}
-                                            >
-                                                {tab.label}
-                                            </option>
-                                        ))}
-                                    </select>
-                                </label>
-                                <label className="text-foreground grid gap-2 text-xs font-bold">
-                                    <span className="flex items-center gap-2">
-                                        <SlidersHorizontal className="text-primary size-4" />{' '}
-                                        Pembayaran
-                                    </span>
-                                    <select
-                                        name="payment"
-                                        defaultValue={filters.payment ?? ''}
-                                        className="border-input bg-background focus:border-ring focus:ring-ring/20 h-10 rounded-md border px-3 text-sm outline-none focus:ring-4"
-                                    >
-                                        <option value="">Semua</option>
-                                        <option value="unpaid">
-                                            Belum Dibayar
-                                        </option>
-                                        <option value="paid">Dibayar</option>
-                                        <option value="rejected">
-                                            Ditolak
-                                        </option>
-                                    </select>
-                                </label>
+                                <OrderFilterFields
+                                    filters={filters}
+                                    etaMonths={etaMonths}
+                                />
                                 <Button type="submit" className="h-10">
                                     <Search /> Cari
                                 </Button>
@@ -558,7 +513,7 @@ export default function OrdersIndex({
                                 label="Status pesanan"
                                 tabs={tabs}
                                 active={filters.status ?? ''}
-                                onChange={(status) => applyFilters({ status })}
+                                onChange={applyStatus}
                             />
                             <div className="overflow-x-auto">
                                 <table className="w-full min-w-[1320px] text-left text-sm">

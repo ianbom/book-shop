@@ -59,13 +59,7 @@ class OrderController extends Controller
             ->search($request->string('search')->toString())
             ->status($status)
             ->preOrderCode($filters['pre_order_code'] ?? null)
-            ->when($eta, fn ($query, $month) => $query->whereIn('id', OrderItem::query()
-                ->select('order_id')
-                ->where('sale_type', BookSaleType::Preorder)
-                ->groupBy('order_id')
-                ->havingRaw('MIN(preorder_estimated_date) BETWEEN ? AND ?', [
-                    $month->toDateString(), $month->copy()->endOfMonth()->toDateString(),
-                ])));
+            ->etaMonth($eta);
 
         if ($filters['sort'] === 'customer_name') {
             $orders->addSelect(['sort_customer_name' => User::withTrashed()

@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Enums\BookSaleType;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -29,6 +30,17 @@ class OrderItem extends Model
             'preorder_estimated_date' => 'date',
             'preorder_ready_at' => 'datetime',
         ];
+    }
+
+    /** @return Builder<OrderItem> */
+    public static function preorderEtas(): Builder
+    {
+        return self::query()
+            ->select('order_id')
+            ->selectRaw('MIN(preorder_estimated_date) AS eta')
+            ->where('sale_type', BookSaleType::Preorder)
+            ->whereNotNull('preorder_estimated_date')
+            ->groupBy('order_id');
     }
 
     /** @return BelongsTo<Order, $this> */

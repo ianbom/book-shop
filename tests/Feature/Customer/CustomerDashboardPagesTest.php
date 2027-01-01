@@ -7,7 +7,6 @@ use App\Models\Book;
 use App\Models\BookImage;
 use App\Models\Order;
 use App\Models\OrderItem;
-use App\Models\PreOrderCode;
 use App\Models\Shipment;
 use App\Models\User;
 use App\Models\UserAddress;
@@ -252,103 +251,93 @@ class CustomerDashboardPagesTest extends TestCase
             ->assertInertia(fn (Assert $page) => $page->where('orders.data.0.settlement', null));
     }
 
-    public function test_preorder_code_filter_combines_with_book_search_and_ignores_removed_date_filters(): void
+    public function test_order_code_eta_book_and_status_filters_combine(): void
     {
         $customer = User::factory()->create(['role' => UserRole::Customer]);
-        $code = PreOrderCode::query()->create(['code' => 'BATCH-A']);
-        $wanted = $this->order($customer, 'ORD-ONE');
-        $readyStock = $this->order($customer, 'ORD-TWO');
-        $foreign = $this->order(User::factory()->create(), 'ORD-THREE');
-        $preorderBook = Book::factory()->create(['sale_type' => 'preorder', 'pre_order_code_id' => $code->id]);
-        $readyStockBook = Book::factory()->create(['sale_type' => 'preorder', 'pre_order_code_id' => $code->id]);
-        foreach ([[$wanted, $preorderBook, 'preorder'], [$readyStock, $readyStockBook, 'ready_stock'], [$foreign, $preorderBook, 'preorder']] as [$order, $book, $saleType]) {
-            OrderItem::create(['order_id' => $order->id, 'book_id' => $book->id, 'name' => 'Buku Pilihan', 'weight' => 500, 'sale_type' => $saleType, 'value' => 100000, 'quantity' => 1, 'subtotal' => 100000]);
+        foreach ([
+            [$customer, 'ORD-ONE', 'Buku Pilihan', 'processing', '2027-02-28'],
+            [$customer, 'OTHER-ORDER', 'Buku Pilihan', 'processing', '2027-02-01'],
+            [$customer, 'ORD-TWO', 'Buku Lain', 'processing', '2027-02-01'],
+            [$customer, 'ORD-THREE', 'Buku Pilihan', 'pending', '2027-02-01'],
+            [$customer, 'ORD-FOUR', 'Buku Pilihan', 'processing', '2027-03-01'],
+            [User::factory()->create(), 'ORD-FOREIGN', 'Buku Pilihan', 'processing', '2027-02-01'],
+        ] as [$owner, $code, $book, $status, $eta]) {
+            $order = $this->order($owner, $code);
+            $order->update(['status' => $status]);
+            $order->items()->create([
+                'name' => $book, 'weight' => 500, 'sale_type' => 'preorder', 'preorder_estimated_date' => $eta,
+                'value' => 100000, 'quantity' => 1, 'subtotal' => 100000,
+            ]);
         }
-        $preorderBook->delete();
-        $code->delete();
 
-        $this->actingAs($customer)->get(route('customer.dashboard.orders.index', ['search' => 'Buku Pilihan']))
-            ->assertInertia(fn (Assert $page) => $page->has('orders.data', 2));
-
-        $this->get(route('customer.dashboard.orders.index', [
-            'pre_order_code' => 'BATCH-A', 'search' => 'Buku Pilihan', 'date_from' => '2099-01-01', 'date_to' => '2099-12-31',
+        $this->actingAs($customer)->get(route('customer.dashboard.orders.index', [
+            'order_code' => 'ORD-', 'eta' => '2027-02', 'book' => 'Pilihan', 'status' => 'processing',
+            'pre_order_code' => 'OLD-PO-FILTER',
         ]))->assertInertia(fn (Assert $page) => $page
             ->has('orders.data', 1)
             ->where('orders.data.0.order_code', 'ORD-ONE')
-            ->where('filters.pre_order_code', 'BATCH-A')
-            ->where('filters.search', 'Buku Pilihan')
-            ->missing('filters.date_from')
-            ->missing('filters.date_to'));
+            ->where('filters.order_code', 'ORD-')
+            ->where('filters.eta', '2027-02')
+            ->where('filters.book', 'Pilihan')
+            ->where('filters.status', 'processing')
+            ->missing('filters.pre_order_code'));
     }
 
-    public function test_preorder_code_filter_validates_the_input(): void
+    public function test_eta_filter_validates_the_month_format(): void
     {
         $this->actingAs(User::factory()->create(['role' => UserRole::Customer]));
-        foreach ([str_repeat('X', 101), ['ORD-1']] as $code) {
-            $this->getJson(route('customer.dashboard.orders.index', ['pre_order_code' => $code]))
-                ->assertUnprocessable()->assertJsonValidationErrors('pre_order_code');
+        foreach (['2027-13', '2027-1', ['2027-01']] as $eta) {
+            $this->getJson(route('customer.dashboard.orders.index', ['eta' => $eta]))
+                ->assertUnprocessable()->assertJsonValidationErrors('eta');
         }
     }
 
-    public function test_preorder_filter_lists_owned_codes_and_matches_the_selected_code_exactly(): void
+    public function test_eta_options_use_the_first_preorder_eta_of_owned_orders(): void
     {
         $customer = User::factory()->create(['role' => UserRole::Customer]);
-        $other = User::factory()->create(['role' => UserRole::Customer]);
-        $legacyCode = PreOrderCode::query()->create(['code' => 'LEGACY']);
-        $book = Book::factory()->create(['pre_order_code_id' => $legacyCode->id, 'sale_type' => 'preorder']);
-        $wanted = $this->order($customer, 'ORD-PO-ONE');
-        $similarlyNamed = $this->order($customer, 'ORD-PO-TEN');
-        $legacy = $this->order($customer, 'ORD-LEGACY');
-        $oldImport = $this->order($customer, 'ORD-IMPORT');
-        $oldImport->update(['source' => 'imported']);
-        $foreign = $this->order($other, 'ORD-FOREIGN');
+        $wanted = $this->order($customer, 'ORD-FIRST-ETA');
+        $other = $this->order($customer, 'ORD-APRIL');
+        $foreign = $this->order(User::factory()->create(), 'ORD-FOREIGN');
         foreach ([
-            [$wanted, 'PO-1', 'preorder'],
-            [$wanted, 'PO-1', 'preorder'],
-            [$similarlyNamed, 'PO-10', 'preorder'],
-            [$legacy, null, 'preorder'],
-            [$oldImport, null, 'preorder'],
-            [$oldImport, 'READY', 'ready_stock'],
-            [$foreign, 'FOREIGN', 'preorder'],
-        ] as [$order, $code, $saleType]) {
+            [$wanted, 'preorder', '2027-03-10'],
+            [$wanted, 'preorder', '2027-01-01'],
+            [$wanted, 'ready_stock', '2026-12-01'],
+            [$wanted, 'preorder', null],
+            [$other, 'preorder', '2027-04-15'],
+            [$foreign, 'preorder', '2027-05-20'],
+        ] as [$order, $saleType, $eta]) {
             $order->items()->create([
-                'book_id' => $book->id, 'name' => 'Buku', 'sale_type' => $saleType,
-                'pre_order_code' => $code, 'weight' => 500, 'value' => 100000,
+                'name' => 'Buku', 'sale_type' => $saleType,
+                'preorder_estimated_date' => $eta, 'weight' => 500, 'value' => 100000,
                 'quantity' => 1, 'subtotal' => 100000,
             ]);
         }
-        $book->delete();
-        $legacyCode->delete();
 
         $this->actingAs($customer)
-            ->get(route('customer.dashboard.orders.index', ['pre_order_code' => 'PO-1', 'status' => 'pending']))
+            ->get(route('customer.dashboard.orders.index', ['eta' => '2027-01']))
             ->assertInertia(fn (Assert $page) => $page
-                ->where('preOrderCodes', ['LEGACY', 'PO-1', 'PO-10'])
+                ->where('eta_months', ['2027-01', '2027-04'])
                 ->has('orders.data', 1)
-                ->where('orders.data.0.id', $wanted->id));
+                ->where('orders.data.0.id', $wanted->id)
+                ->where('orders.data.0.preorder_estimated_date', '2027-01-01'));
 
-        $this->get(route('customer.dashboard.orders.index', ['pre_order_code' => 'LEGACY']))
-            ->assertInertia(fn (Assert $page) => $page
-                ->has('orders.data', 1)
-                ->where('orders.data.0.id', $legacy->id));
-
-        $this->get(route('customer.dashboard.orders.index', ['pre_order_code' => 'FOREIGN']))
-            ->assertInertia(fn (Assert $page) => $page->has('orders.data', 0));
+        foreach (['2027-03', '2027-05'] as $eta) {
+            $this->get(route('customer.dashboard.orders.index', ['eta' => $eta]))
+                ->assertInertia(fn (Assert $page) => $page->has('orders.data', 0));
+        }
     }
 
-    public function test_preorder_code_filter_accepts_zero_as_a_search_term(): void
+    public function test_order_and_book_search_accept_zero_as_a_search_term(): void
     {
         $customer = User::factory()->create(['role' => UserRole::Customer]);
-        $code = PreOrderCode::query()->create(['code' => '0']);
-        $book = Book::factory()->create(['sale_type' => 'preorder', 'pre_order_code_id' => $code->id]);
-        $order = $this->order($customer, 'ORD-ONE');
-        OrderItem::create(['order_id' => $order->id, 'book_id' => $book->id, 'name' => 'Preorder', 'weight' => 500, 'sale_type' => 'preorder', 'value' => 100000, 'quantity' => 1, 'subtotal' => 100000]);
-        $this->order($customer, 'ORD-ZERO-UNRELATED');
+        $order = $this->order($customer, 'ORD-0');
+        $order->items()->create(['name' => 'Buku 0', 'weight' => 500, 'sale_type' => 'preorder', 'value' => 100000, 'quantity' => 1, 'subtotal' => 100000]);
+        $this->order($customer, 'ORD-OTHER');
 
-        $this->actingAs($customer)->get(route('customer.dashboard.orders.index', ['pre_order_code' => '0']))
+        $this->actingAs($customer)->get(route('customer.dashboard.orders.index', ['order_code' => '0', 'book' => '0']))
             ->assertInertia(fn (Assert $page) => $page
                 ->has('orders.data', 1)
-                ->where('orders.data.0.order_code', 'ORD-ONE'));
+                ->where('orders.data.0.order_code', 'ORD-0'));
     }
 
     public function test_order_list_shows_latest_shipment_and_earliest_preorder_snapshot_date(): void
@@ -398,24 +387,23 @@ class CustomerDashboardPagesTest extends TestCase
                 ->where('orders.data.0.primary_image.alt_text', 'Sampul pesanan'));
     }
 
-    public function test_order_pagination_preserves_the_preorder_code_filter(): void
+    public function test_order_pagination_preserves_the_search_and_eta_filters(): void
     {
         $customer = User::factory()->create(['role' => UserRole::Customer]);
-        $code = PreOrderCode::query()->create(['code' => 'BATCH-PAGE']);
-        $book = Book::factory()->create(['sale_type' => 'preorder', 'pre_order_code_id' => $code->id]);
+        $book = Book::factory()->create(['sale_type' => 'preorder']);
         foreach (range(1, 16) as $index) {
             $order = $this->order($customer, sprintf('ORD-PAGE-%02d', $index));
-            OrderItem::create(['order_id' => $order->id, 'book_id' => $book->id, 'name' => 'Buku preorder', 'weight' => 500, 'sale_type' => 'preorder', 'value' => 100000, 'quantity' => 1, 'subtotal' => 100000]);
+            OrderItem::create(['order_id' => $order->id, 'book_id' => $book->id, 'name' => 'Buku preorder', 'weight' => 500, 'sale_type' => 'preorder', 'preorder_estimated_date' => '2027-08-01', 'value' => 100000, 'quantity' => 1, 'subtotal' => 100000]);
         }
 
-        $this->actingAs($customer)->get(route('customer.dashboard.orders.index', ['search' => 'ORD-PAGE', 'pre_order_code' => 'BATCH-PAGE', 'page' => 2]))
+        $this->actingAs($customer)->get(route('customer.dashboard.orders.index', ['order_code' => 'ORD-PAGE', 'eta' => '2027-08', 'page' => 2]))
             ->assertInertia(fn (Assert $page) => $page
                 ->has('orders.data', 1)
                 ->where('orders.total', 16)
                 ->where('orders.current_page', 2)
-                ->where('filters.search', 'ORD-PAGE')
-                ->where('filters.pre_order_code', 'BATCH-PAGE')
-                ->where('orders.links.1.url', fn (string $value) => str_contains($value, 'pre_order_code=BATCH-PAGE')));
+                ->where('filters.order_code', 'ORD-PAGE')
+                ->where('filters.eta', '2027-08')
+                ->where('orders.links.1.url', fn (string $value) => str_contains($value, 'eta=2027-08') && str_contains($value, 'order_code=ORD-PAGE')));
     }
 
     public function test_wallet_shows_only_its_owners_balance_and_transactions(): void

@@ -13,6 +13,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
+use Illuminate\Support\Carbon;
 
 #[Fillable(['order_code', 'user_id', 'address_id', 'voucher_id', 'subtotal', 'voucher_discount', 'shipping_cost', 'total', 'wallet_amount', 'status', 'payment_status', 'customer_note', 'source', 'import_group_key', 'import_metadata', 'shipping_selected_at'])]
 class Order extends Model
@@ -62,6 +63,16 @@ class Order extends Model
     public function scopePaymentStatus(Builder $query, ?PaymentStatus $status): void
     {
         $query->when($status, fn (Builder $query, PaymentStatus $status) => $query->where('payment_status', $status));
+    }
+
+    /** @param Builder<Order> $query */
+    public function scopeEtaMonth(Builder $query, ?Carbon $month): void
+    {
+        $query->when($month, fn ($orders, Carbon $eta) => $orders->whereIn('orders.id', OrderItem::preorderEtas()
+            ->select('order_id')
+            ->havingRaw('MIN(preorder_estimated_date) >= ? AND MIN(preorder_estimated_date) < ?', [
+                $eta->toDateString(), $eta->copy()->addMonthNoOverflow()->toDateString(),
+            ])));
     }
 
     /** @param Builder<Order> $query */
