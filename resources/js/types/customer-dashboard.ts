@@ -22,6 +22,11 @@ export type CustomerOrder = {
     primary_image: { url: string; alt_text: string | null } | null;
     quantity: number;
     total: string;
+    settlement: {
+        historical_dp: string;
+        outstanding: string | null;
+        shipping_selected: boolean;
+    } | null;
     status: OrderStatus;
     can_cancel: boolean;
     payment_status: PaymentStatus;

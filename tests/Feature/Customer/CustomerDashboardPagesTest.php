@@ -205,9 +205,51 @@ class CustomerDashboardPagesTest extends TestCase
                 ->has('orders.data', 1)
                 ->where('orders.data.0.order_code', 'ORD-MY-BOOK')
                 ->where('orders.data.0.primary_image', null)
+                ->where('orders.data.0.settlement', null)
                 ->where('orders.data.0.shipment_status', null)
                 ->where('orders.data.0.preorder_estimated_date', null)
                 ->where('filters.search', 'MY-BOOK'));
+    }
+
+    public function test_order_list_shows_imported_dp_and_outstanding_amount(): void
+    {
+        $customer = User::factory()->create(['role' => UserRole::Customer]);
+        $order = Order::factory()->create([
+            'user_id' => $customer->id, 'source' => 'imported', 'status' => 'processing',
+            'subtotal' => '240.25', 'total' => '240.25',
+        ]);
+        foreach ([['150.50', '60.25', '90.25'], ['89.75', '10.50', '20.00']] as [$price, $dp, $paid]) {
+            $order->items()->create([
+                'name' => 'Buku impor', 'quantity' => 1, 'value' => $price, 'subtotal' => $price,
+                'historical_dp' => $dp, 'historical_paid' => $paid, 'weight' => 200, 'sale_type' => 'preorder',
+            ]);
+        }
+
+        $this->actingAs($customer)->get(route('customer.dashboard.orders.index'))
+            ->assertInertia(fn (Assert $page) => $page->where('orders.data.0.settlement', [
+                'historical_dp' => '70.75', 'outstanding' => '130.00', 'shipping_selected' => false,
+            ]));
+
+        $order->update(['shipping_cost' => '20.75', 'total' => '261.00', 'shipping_selected_at' => now()]);
+        $this->get(route('customer.dashboard.orders.index'))
+            ->assertInertia(fn (Assert $page) => $page->where('orders.data.0.settlement', [
+                'historical_dp' => '70.75', 'outstanding' => '150.75', 'shipping_selected' => true,
+            ]));
+
+        $order->update(['wallet_amount' => '150.75', 'payment_status' => 'paid']);
+        $this->get(route('customer.dashboard.orders.index'))
+            ->assertInertia(fn (Assert $page) => $page->where('orders.data.0.settlement.outstanding', '0.00'));
+
+        $order->update(['import_metadata' => ['original_status' => 'completed']]);
+        $this->get(route('customer.dashboard.orders.index'))
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('orders.data.0.settlement.historical_dp', '70.75')
+                ->where('orders.data.0.settlement.outstanding', null));
+
+        $order->update(['wallet_amount' => '200.00']);
+        $this->get(route('customer.dashboard.orders.index'))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page->where('orders.data.0.settlement', null));
     }
 
     public function test_preorder_code_filter_combines_with_book_search_and_ignores_removed_date_filters(): void

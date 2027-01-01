@@ -8,6 +8,7 @@ use App\Enums\WalletTransactionDirection;
 use App\Enums\WalletTransactionType;
 use App\Http\Requests\Customer\SaveAddressRequest;
 use App\Models\Order;
+use App\Models\OrderItem;
 use App\Models\OrderShippingAddress;
 use App\Models\StoreSetting;
 use App\Models\User;
@@ -26,11 +27,14 @@ class OrderSettlementService
 
     public function __construct(private readonly BiteshipRates $rates) {}
 
-    /** @return array{subtotal: string, historical_dp: string, historical_paid: string, wallet_paid: string, outstanding_books: string, shipping_cost: string, total: string, outstanding: string, weight: int, shipping_selected: bool, books_paid: bool} */
-    public function summary(Order $order): array
+    /**
+     * @param  iterable<OrderItem>|null  $items
+     * @return array{subtotal: string, historical_dp: string, historical_paid: string, wallet_paid: string, outstanding_books: string, shipping_cost: string, total: string, outstanding: string, weight: int, shipping_selected: bool, books_paid: bool}
+     */
+    public function summary(Order $order, ?iterable $items = null): array
     {
         $subtotal = $dp = $paid = $weight = 0;
-        foreach ($order->items()->get() as $item) {
+        foreach ($items ?? $order->items()->get() as $item) {
             $subtotal = Money::add($subtotal, Money::cents($item->subtotal));
             $dp = Money::add($dp, Money::cents($item->historical_dp));
             $paid = Money::add($paid, Money::cents($item->historical_paid));

@@ -57,6 +57,26 @@ type Filters = Partial<
     Record<'search' | 'pre_order_code' | 'status' | 'payment', string>
 >;
 
+function SettlementBalance({
+    settlement,
+}: {
+    settlement: CustomerOrder['settlement'];
+}) {
+    if (!settlement?.outstanding) return '—';
+
+    return (
+        <>
+            {exactRupiah(settlement.outstanding)}
+            {!settlement.shipping_selected &&
+                settlement.outstanding !== '0.00' && (
+                    <span className="text-muted-foreground block text-xs font-normal">
+                        Belum termasuk ongkir
+                    </span>
+                )}
+        </>
+    );
+}
+
 export default function OrdersIndex({
     orders,
     filters,
@@ -349,6 +369,30 @@ export default function OrdersIndex({
                                     )}
                                 </div>
                             </div>
+                            {order.settlement && (
+                                <dl className="grid grid-cols-2 gap-3 border-t py-3 text-xs">
+                                    <div className="min-w-0">
+                                        <dt className="text-muted-foreground">
+                                            DP
+                                        </dt>
+                                        <dd className="mt-1 font-semibold wrap-anywhere tabular-nums">
+                                            {exactRupiah(
+                                                order.settlement.historical_dp,
+                                            )}
+                                        </dd>
+                                    </div>
+                                    <div className="min-w-0">
+                                        <dt className="text-muted-foreground">
+                                            Sisa Pelunasan
+                                        </dt>
+                                        <dd className="mt-1 font-semibold wrap-anywhere tabular-nums">
+                                            <SettlementBalance
+                                                settlement={order.settlement}
+                                            />
+                                        </dd>
+                                    </div>
+                                </dl>
+                            )}
                             <dl className="grid grid-cols-2 divide-x border-t py-3 text-[11px]">
                                 <div className="min-w-0 pr-3">
                                     <dt className="text-muted-foreground mb-1">
@@ -553,6 +597,18 @@ export default function OrdersIndex({
                                             </th>
                                             <th className="px-4 py-4">Buku</th>
                                             <th className="px-4 py-4">Total</th>
+                                            <th
+                                                scope="col"
+                                                className="px-4 py-4"
+                                            >
+                                                DP
+                                            </th>
+                                            <th
+                                                scope="col"
+                                                className="px-4 py-4 whitespace-nowrap"
+                                            >
+                                                Sisa Pelunasan
+                                            </th>
                                             <th className="px-4 py-4">
                                                 Status Pembayaran
                                             </th>
@@ -633,6 +689,21 @@ export default function OrdersIndex({
                                                             pelunasan saldo
                                                         </p>
                                                     )}
+                                                </td>
+                                                <td className="text-foreground px-4 py-3.5 font-semibold whitespace-nowrap tabular-nums">
+                                                    {order.settlement
+                                                        ? exactRupiah(
+                                                              order.settlement
+                                                                  .historical_dp,
+                                                          )
+                                                        : '—'}
+                                                </td>
+                                                <td className="text-foreground px-4 py-3.5 font-semibold whitespace-nowrap tabular-nums">
+                                                    <SettlementBalance
+                                                        settlement={
+                                                            order.settlement
+                                                        }
+                                                    />
                                                 </td>
                                                 <td className="px-4 py-3.5 text-xs leading-5">
                                                     <StatusBadge

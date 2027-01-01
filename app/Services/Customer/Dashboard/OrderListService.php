@@ -7,10 +7,14 @@ use App\Enums\OrderStatus;
 use App\Enums\PaymentStatus;
 use App\Models\Order;
 use App\Models\User;
+use App\Services\Customer\OrderSettlementService;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\ValidationException;
 
 class OrderListService
 {
+    public function __construct(private readonly OrderSettlementService $settlement) {}
+
     /**
      * @param  array<string, mixed>  $filters
      * @return array<string, mixed>
@@ -41,6 +45,20 @@ class OrderListService
             'data' => $paginator->getCollection()->map(function (Order $order): array {
                 $images = $order->items->first()?->book?->images;
                 $image = $images?->firstWhere('is_primary') ?? $images?->first();
+                $settlement = null;
+                if ($order->isImported()) {
+                    try {
+                        $summary = $this->settlement->summary($order, $order->items);
+                        $settlement = [
+                            'historical_dp' => $summary['historical_dp'],
+                            'outstanding' => $order->isArchivedImport() || $order->status === OrderStatus::Cancelled
+                                ? null : $summary['outstanding'],
+                            'shipping_selected' => $summary['shipping_selected'],
+                        ];
+                    } catch (ValidationException) {
+                        // Keep the list available when a historical record has inconsistent amounts.
+                    }
+                }
 
                 return [
                     'id' => $order->id,
@@ -54,6 +72,7 @@ class OrderListService
                     ] : null,
                     'quantity' => $order->items->sum('quantity'),
                     'total' => $order->total,
+                    'settlement' => $settlement,
                     'status' => $order->getRawOriginal('status'),
                     'can_cancel' => ! $order->isImported() && in_array($order->status, [OrderStatus::Pending, OrderStatus::WaitingPreorder], true),
                     'payment_status' => $order->getRawOriginal('payment_status'),
