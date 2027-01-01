@@ -290,10 +290,56 @@ class CustomerDashboardPagesTest extends TestCase
         }
     }
 
+    public function test_preorder_filter_lists_owned_codes_and_matches_the_selected_code_exactly(): void
+    {
+        $customer = User::factory()->create(['role' => UserRole::Customer]);
+        $other = User::factory()->create(['role' => UserRole::Customer]);
+        $legacyCode = PreOrderCode::query()->create(['code' => 'LEGACY']);
+        $book = Book::factory()->create(['pre_order_code_id' => $legacyCode->id, 'sale_type' => 'preorder']);
+        $wanted = $this->order($customer, 'ORD-PO-ONE');
+        $similarlyNamed = $this->order($customer, 'ORD-PO-TEN');
+        $legacy = $this->order($customer, 'ORD-LEGACY');
+        $oldImport = $this->order($customer, 'ORD-IMPORT');
+        $oldImport->update(['source' => 'imported']);
+        $foreign = $this->order($other, 'ORD-FOREIGN');
+        foreach ([
+            [$wanted, 'PO-1', 'preorder'],
+            [$wanted, 'PO-1', 'preorder'],
+            [$similarlyNamed, 'PO-10', 'preorder'],
+            [$legacy, null, 'preorder'],
+            [$oldImport, null, 'preorder'],
+            [$oldImport, 'READY', 'ready_stock'],
+            [$foreign, 'FOREIGN', 'preorder'],
+        ] as [$order, $code, $saleType]) {
+            $order->items()->create([
+                'book_id' => $book->id, 'name' => 'Buku', 'sale_type' => $saleType,
+                'pre_order_code' => $code, 'weight' => 500, 'value' => 100000,
+                'quantity' => 1, 'subtotal' => 100000,
+            ]);
+        }
+        $book->delete();
+        $legacyCode->delete();
+
+        $this->actingAs($customer)
+            ->get(route('customer.dashboard.orders.index', ['pre_order_code' => 'PO-1', 'status' => 'pending']))
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('preOrderCodes', ['LEGACY', 'PO-1', 'PO-10'])
+                ->has('orders.data', 1)
+                ->where('orders.data.0.id', $wanted->id));
+
+        $this->get(route('customer.dashboard.orders.index', ['pre_order_code' => 'LEGACY']))
+            ->assertInertia(fn (Assert $page) => $page
+                ->has('orders.data', 1)
+                ->where('orders.data.0.id', $legacy->id));
+
+        $this->get(route('customer.dashboard.orders.index', ['pre_order_code' => 'FOREIGN']))
+            ->assertInertia(fn (Assert $page) => $page->has('orders.data', 0));
+    }
+
     public function test_preorder_code_filter_accepts_zero_as_a_search_term(): void
     {
         $customer = User::factory()->create(['role' => UserRole::Customer]);
-        $code = PreOrderCode::query()->create(['code' => 'BATCH-0A']);
+        $code = PreOrderCode::query()->create(['code' => '0']);
         $book = Book::factory()->create(['sale_type' => 'preorder', 'pre_order_code_id' => $code->id]);
         $order = $this->order($customer, 'ORD-ONE');
         OrderItem::create(['order_id' => $order->id, 'book_id' => $book->id, 'name' => 'Preorder', 'weight' => 500, 'sale_type' => 'preorder', 'value' => 100000, 'quantity' => 1, 'subtotal' => 100000]);

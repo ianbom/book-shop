@@ -8,7 +8,7 @@ import {
     Tag,
     XCircle,
 } from 'lucide-react';
-import { useEffect, useState, type FormEvent } from 'react';
+import { useState, type ComponentProps, type FormEvent } from 'react';
 import { AdminListLayout } from '@/components/admin/shared/admin-list-layout';
 import { AdminListTabs } from '@/components/admin/shared/admin-list-tabs';
 import { Pagination } from '@/components/admin/shared/pagination';
@@ -23,7 +23,6 @@ import {
     DialogHeader,
     DialogTitle,
 } from '@/components/ui/dialog';
-import { Input } from '@/components/ui/input';
 import {
     Sheet,
     SheetContent,
@@ -53,9 +52,27 @@ const tabs = [
     { label: 'Dibatalkan', value: 'cancelled' },
 ];
 
-type Filters = Partial<
-    Record<'search' | 'pre_order_code' | 'status' | 'payment', string>
->;
+type Filters = Partial<Record<'pre_order_code' | 'status' | 'payment', string>>;
+
+function PreOrderCodeSelect({
+    codes,
+    ...props
+}: ComponentProps<'select'> & { codes: string[] }) {
+    return (
+        <select
+            {...props}
+            name="pre_order_code"
+            className="border-input bg-background focus-visible:ring-ring h-11 min-w-0 rounded-md border px-3 text-sm focus-visible:ring-2 md:h-10"
+        >
+            <option value="">Semua Kode PO</option>
+            {codes.map((code) => (
+                <option key={code} value={code}>
+                    {code}
+                </option>
+            ))}
+        </select>
+    );
+}
 
 function SettlementBalance({
     settlement,
@@ -79,13 +96,14 @@ function SettlementBalance({
 
 export default function OrdersIndex({
     orders,
+    preOrderCodes,
     filters,
 }: {
     orders: CustomerDashboardPage<CustomerOrder>;
+    preOrderCodes: string[];
     filters: Filters;
 }) {
     const [filterOpen, setFilterOpen] = useState(false);
-    const [search, setSearch] = useState(filters.search ?? '');
     const [orderToCancel, setOrderToCancel] = useState<CustomerOrder | null>(
         null,
     );
@@ -94,10 +112,6 @@ export default function OrdersIndex({
         Object.values(cancelForm.errors).find(
             (error): error is string => typeof error === 'string',
         ) ?? '';
-
-    useEffect(() => {
-        setSearch(filters.search ?? '');
-    }, [filters.search]);
 
     const submit = (event: FormEvent<HTMLFormElement>) => {
         event.preventDefault();
@@ -112,10 +126,15 @@ export default function OrdersIndex({
         );
     };
 
-    const applyStatus = (status: string) => {
+    const applyFilters = (changes: Filters) => {
         router.get(
             url,
-            { ...filters, status },
+            {
+                pre_order_code: filters.pre_order_code ?? '',
+                status: filters.status ?? '',
+                payment: filters.payment ?? '',
+                ...changes,
+            },
             { preserveState: true, replace: true },
         );
     };
@@ -142,41 +161,19 @@ export default function OrdersIndex({
                     </p>
                 </header>
                 <Sheet open={filterOpen} onOpenChange={setFilterOpen}>
-                    <form
-                        onSubmit={submit}
-                        className="flex min-w-0 gap-3"
-                        aria-label="Cari pesanan"
-                    >
-                        {(['pre_order_code', 'status', 'payment'] as const).map(
-                            (name) => (
-                                <input
-                                    key={name}
-                                    type="hidden"
-                                    name={name}
-                                    value={filters[name] ?? ''}
-                                />
-                            ),
-                        )}
-                        <div className="relative min-w-0 flex-1">
-                            <button
-                                type="submit"
-                                aria-label="Cari pesanan"
-                                className="text-muted-foreground focus-visible:ring-ring absolute inset-y-0 left-0 flex w-11 items-center justify-center rounded-l-lg focus-visible:ring-2"
-                            >
-                                <Search className="size-4" aria-hidden="true" />
-                            </button>
-                            <Input
-                                type="search"
-                                name="search"
-                                aria-label="Cari pesanan atau judul buku"
-                                value={search}
+                    <div className="flex min-w-0 items-end gap-3">
+                        <label className="grid min-w-0 flex-1 gap-1 text-xs font-semibold">
+                            Kode PO
+                            <PreOrderCodeSelect
+                                codes={preOrderCodes}
+                                value={filters.pre_order_code ?? ''}
                                 onChange={(event) =>
-                                    setSearch(event.target.value)
+                                    applyFilters({
+                                        pre_order_code: event.target.value,
+                                    })
                                 }
-                                placeholder="Cari pesanan atau judul buku..."
-                                className="h-11 rounded-lg bg-white pl-11 text-xs"
                             />
-                        </div>
+                        </label>
                         <SheetTrigger asChild>
                             <Button
                                 type="button"
@@ -186,7 +183,7 @@ export default function OrdersIndex({
                                 <SlidersHorizontal aria-hidden="true" /> Filter
                             </Button>
                         </SheetTrigger>
-                    </form>
+                    </div>
                     <SheetContent
                         side="bottom"
                         className="max-h-[85dvh] overflow-y-auto rounded-t-2xl pb-[env(safe-area-inset-bottom)] [&>button]:top-1 [&>button]:right-1 [&>button]:size-11 [&>button]:p-3.5"
@@ -194,8 +191,7 @@ export default function OrdersIndex({
                         <SheetHeader>
                             <SheetTitle>Filter Pesanan</SheetTitle>
                             <SheetDescription>
-                                Pilih kode preorder, status pesanan, dan
-                                pembayaran.
+                                Pilih status pesanan dan pembayaran.
                             </SheetDescription>
                         </SheetHeader>
                         <form
@@ -203,17 +199,11 @@ export default function OrdersIndex({
                             onSubmit={submit}
                             className="grid gap-4 px-4 pb-6"
                         >
-                            <input type="hidden" name="search" value={search} />
-                            <label className="grid gap-2 text-sm font-semibold">
-                                Kode Preorder
-                                <Input
-                                    name="pre_order_code"
-                                    defaultValue={filters.pre_order_code}
-                                    placeholder="Masukkan kode preorder"
-                                    maxLength={100}
-                                    className="h-11"
-                                />
-                            </label>
+                            <input
+                                type="hidden"
+                                name="pre_order_code"
+                                value={filters.pre_order_code ?? ''}
+                            />
                             <label className="grid gap-2 text-sm font-semibold">
                                 Status Pesanan
                                 <select
@@ -253,10 +243,7 @@ export default function OrdersIndex({
                             <Button asChild variant="outline" className="h-11">
                                 <Link
                                     href={url}
-                                    onClick={() => {
-                                        setSearch('');
-                                        setFilterOpen(false);
-                                    }}
+                                    onClick={() => setFilterOpen(false)}
                                 >
                                     Reset Filter
                                 </Link>
@@ -278,7 +265,7 @@ export default function OrdersIndex({
                                     : 'outline'
                             }
                             aria-pressed={(filters.status ?? '') === tab.value}
-                            onClick={() => applyStatus(tab.value)}
+                            onClick={() => applyFilters({ status: tab.value })}
                             className="h-11 shrink-0 rounded-lg px-3 text-[11px]"
                         >
                             {tab.label}
@@ -484,35 +471,20 @@ export default function OrdersIndex({
                         <CardContent className="py-3 sm:py-1">
                             <form
                                 onSubmit={submit}
-                                className="grid gap-4 xl:grid-cols-[1fr_1.35fr_1fr_1fr_auto_auto] xl:items-end"
+                                className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_1fr_1fr_auto_auto] xl:items-end"
                             >
                                 <label className="text-foreground grid gap-2 text-xs font-bold">
                                     <span className="flex items-center gap-2">
                                         <Tag className="text-primary size-4" />{' '}
-                                        Kode Preorder
+                                        Kode PO
                                     </span>
-                                    <Input
-                                        name="pre_order_code"
-                                        defaultValue={filters.pre_order_code}
-                                        placeholder="Masukkan kode preorder"
-                                        maxLength={100}
-                                        className="bg-background h-10"
+                                    <PreOrderCodeSelect
+                                        key={filters.pre_order_code ?? ''}
+                                        codes={preOrderCodes}
+                                        defaultValue={
+                                            filters.pre_order_code ?? ''
+                                        }
                                     />
-                                </label>
-                                <label className="text-foreground grid gap-2 text-xs font-bold">
-                                    <span className="flex items-center gap-2">
-                                        <Tag className="text-primary size-4" />{' '}
-                                        Kode / Buku
-                                    </span>
-                                    <span className="relative">
-                                        <Search className="text-muted-foreground absolute top-1/2 left-3 size-4 -translate-y-1/2" />
-                                        <Input
-                                            name="search"
-                                            defaultValue={filters.search}
-                                            placeholder="Cari pesanan atau buku"
-                                            className="bg-background h-10 pl-9"
-                                        />
-                                    </span>
                                 </label>
                                 <label className="text-foreground grid gap-2 text-xs font-bold">
                                     <span className="flex items-center gap-2">
@@ -586,7 +558,7 @@ export default function OrdersIndex({
                                 label="Status pesanan"
                                 tabs={tabs}
                                 active={filters.status ?? ''}
-                                onChange={applyStatus}
+                                onChange={(status) => applyFilters({ status })}
                             />
                             <div className="overflow-x-auto">
                                 <table className="w-full min-w-[1320px] text-left text-sm">

@@ -38,6 +38,7 @@ class OrderController extends Controller
 
         return Inertia::render('customer/dashboard/orders/index', [
             'orders' => $this->service->paginate($user, $filters),
+            'preOrderCodes' => $this->service->preOrderCodes($user),
             'filters' => $filters,
         ]);
     }
