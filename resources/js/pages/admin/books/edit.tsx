@@ -1,6 +1,7 @@
 import { Head } from '@inertiajs/react';
 import { PageHeader } from '@/components/admin/shared/page-header';
 import { BookForm } from '@/components/admin/books/book-form';
+import { BookImages } from '@/components/admin/books/book-images';
 import admin from '@/routes/admin';
 import type { Book, Category, PreOrderCode } from '@/types/admin';
 export default function EditBook({
@@ -27,6 +28,7 @@ export default function EditBook({
                         Array.isArray(categories) ? categories : categories.data
                     }
                 />
+                <BookImages book={book} />
             </main>
         </>
     );

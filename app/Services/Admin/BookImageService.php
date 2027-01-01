@@ -58,7 +58,7 @@ class BookImageService
             $image->update($attributes);
         });
 
-        if ($file && $oldPath !== $image->image_path && ! BookImage::withTrashed()->where('image_path', $oldPath)->exists()) {
+        if ($file && $oldPath !== $image->image_path && ! BookImage::query()->where('image_path', $oldPath)->exists()) {
             Storage::disk('public')->delete($oldPath);
         }
 
